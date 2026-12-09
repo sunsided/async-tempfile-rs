@@ -208,3 +208,40 @@ fn uuid_constructors_create_exclusively() {
         assert!(again.is_err(), "the same UUID must not open the file again");
     });
 }
+
+#[test]
+fn trait_forwarding_reaches_the_file() {
+    block_on(async {
+        let name = format!("async_fs_forwarding_{}.bin", std::process::id());
+        let mut file = TempFile::new_with_name(&name).await.unwrap();
+        let location = file.file_path().to_path_buf();
+        assert_eq!(location.file_name().unwrap().to_string_lossy(), name);
+
+        let parts = [std::io::IoSlice::new(b"ab"), std::io::IoSlice::new(b"cd")];
+        let written = file.write_vectored(&parts).await.unwrap();
+        assert!(written > 0, "a vectored write must make progress");
+        file.flush().await.unwrap();
+
+        // `AsRef` and `DerefMut` give the `async_fs::File` itself.
+        let inner: &async_fs::File = file.as_ref();
+        assert_eq!(inner.metadata().await.unwrap().len(), written as u64);
+        let inner: &mut async_fs::File = &mut file;
+        inner.seek(SeekFrom::Start(0)).await.unwrap();
+
+        let mut first = [0_u8; 1];
+        let mut second = [0_u8; 1];
+        let mut buffers = [
+            std::io::IoSliceMut::new(&mut first),
+            std::io::IoSliceMut::new(&mut second),
+        ];
+        let read = file.read_vectored(&mut buffers).await.unwrap();
+        assert!(read > 0, "a vectored read must make progress");
+        assert_eq!(first, *b"a");
+
+        // `close` of `AsyncWriteExt` flushes and closes the handle.
+        AsyncWriteExt::close(&mut file).await.unwrap();
+
+        drop(file);
+        assert!(!location.exists());
+    });
+}
