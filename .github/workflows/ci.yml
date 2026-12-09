@@ -209,7 +209,9 @@ jobs:
       - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-fuzz
-      - run: cargo +nightly fuzz build
+      # The prebuilt cargo-fuzz is a musl binary and selects the musl target by default.
+      # AddressSanitizer cannot link a static libc, so name the glibc target.
+      - run: cargo +nightly fuzz build --target x86_64-unknown-linux-gnu
         working-directory: fuzz
       - run: cargo fmt --all --check && cargo +nightly clippy --all-targets -- -D warnings
         working-directory: fuzz
