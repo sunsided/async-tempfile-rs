@@ -505,7 +505,7 @@ impl TempDir {
         // Affixes are name fragments, not paths: a separator would let the
         // composed name escape `root` (`../` traversal, or an absolute prefix
         // replacing it via `Path::join`).
-        if !crate::affix_is_safe(prefix) || !crate::affix_is_safe(suffix) {
+        if !crate::affixes_are_safe(prefix, suffix) {
             return Err(Error::InvalidAffix);
         }
         let mut last_err = None;

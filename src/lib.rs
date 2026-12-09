@@ -34,6 +34,8 @@
 
 mod builder;
 mod errors;
+#[cfg(test)]
+mod properties;
 mod random_name;
 mod tempdir;
 mod tempfile;
@@ -75,6 +77,17 @@ pub(crate) async fn path_is_file(path: &Path) -> bool {
 /// `\` on Windows) rather than letting it reach the filesystem.
 pub(crate) fn affix_is_safe(affix: &str) -> bool {
     !affix.chars().any(std::path::is_separator)
+}
+
+/// Returns `true` if `prefix` and `suffix` compose into a single, ordinary path
+/// component around any random core.
+///
+/// The separator check of [`affix_is_safe`] is not sufficient on Windows. A
+/// prefix with a drive (`C:`) contains no separator, but `Path::join` replaces
+/// the target directory when the joined fragment starts with a drive. The
+/// function therefore composes a probe name and applies [`name_is_safe`] to it.
+pub(crate) fn affixes_are_safe(prefix: &str, suffix: &str) -> bool {
+    affix_is_safe(prefix) && affix_is_safe(suffix) && name_is_safe(&format!("{prefix}x{suffix}"))
 }
 
 /// Returns `true` if `name` is a single, ordinary path component.
