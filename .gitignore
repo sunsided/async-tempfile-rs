@@ -1,4 +1,4 @@
 /target
-/Cargo.lock
+lcov.info
 .idea/
 sccache.log
