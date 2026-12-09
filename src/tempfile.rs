@@ -1,14 +1,18 @@
-//! The [`TempFile`] type and the core that deletes its file.
+//! The [`TempFile`] type.
 
-use std::borrow::{Borrow, BorrowMut};
+#[cfg(feature = "async-fs")]
+mod futures_traits;
+mod handle;
+#[cfg(feature = "tokio")]
+mod tokio_traits;
+
+use self::handle::FileHandle;
+use std::borrow::Borrow;
 use std::fmt::{Debug, Formatter};
-use std::io::{self, IoSlice, SeekFrom};
-use std::ops::{Deref, DerefMut};
+use std::fs::Metadata;
+use std::future::poll_fn;
+use std::io;
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
-use std::task::{Context, Poll};
-use tokio::fs::{File, OpenOptions};
-use tokio::io::{AsyncRead, AsyncSeek, AsyncWrite, ReadBuf};
 
 use crate::temp_path::{self, FILE_PREFIX};
 use crate::{Error, Ownership, PersistError, TempPath};
@@ -17,6 +21,28 @@ use uuid::Uuid;
 
 /// A named temporary file that will be cleaned automatically
 /// after the last reference to it is dropped.
+///
+/// ## Async runtimes
+///
+/// The type works with every executor. It selects the backend when it opens
+/// the file:
+///
+/// * Inside a tokio runtime, and with the `tokio` feature, the file is a
+///   `tokio::fs::File`.
+/// * In all other cases, with the `async-fs` feature, the file is a file of
+///   the `async-fs` crate, which has its own thread pool.
+/// * With only the `tokio` feature, the type needs a tokio runtime.
+///
+/// With the `tokio` feature the type implements the tokio I/O traits. With
+/// the `async-fs` feature it implements the `futures-io` traits. With the two
+/// features it implements the two trait families, for each backend.
+///
+/// ## Flush before the drop
+///
+/// The backends write on a thread pool. Written data that is not flushed can
+/// be lost when the handle closes. Flush the file after the last write.
+/// [`TempFile::persist`] flushes for you. [`TempFile::keep`] is synchronous
+/// and cannot flush.
 pub struct TempFile {
     /// A local reference to the file. Used to write to or read from the file.
     ///
@@ -24,7 +50,7 @@ pub struct TempFile {
     /// handle is dropped (closed) before the shared guard is released and the
     /// file is deleted. Required for correct deletion on Windows, which refuses
     /// to delete a file while a handle to it is open.
-    file: File,
+    file: FileHandle,
 
     /// The shared guard of the path. It deletes the file when its last clone
     /// is dropped.
@@ -318,7 +344,7 @@ impl TempFile {
         }
 
         // Open before the guard exists. A failed open must not delete the file.
-        let file = OpenOptions::new().read(true).write(true).open(path).await?;
+        let file = FileHandle::open(path, true, false).await?;
 
         Ok(Self {
             file,
@@ -362,11 +388,8 @@ impl TempFile {
     ///
     /// Returns [`Error::Io`] if the system cannot open the file to read and write.
     pub async fn open_rw(&self) -> Result<TempFile, Error> {
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(self.path.path())
-            .await?;
+        let file = FileHandle::open(self.path.path(), true, false).await?;
+
         Ok(TempFile {
             file,
             path: self.path.clone(),
@@ -379,11 +402,8 @@ impl TempFile {
     ///
     /// Returns [`Error::Io`] if the system cannot open the file to read.
     pub async fn open_ro(&self) -> Result<TempFile, Error> {
-        let file = OpenOptions::new()
-            .read(true)
-            .write(false)
-            .open(self.path.path())
-            .await?;
+        let file = FileHandle::open(self.path.path(), false, false).await?;
+
         Ok(TempFile {
             file,
             path: self.path.clone(),
@@ -402,6 +422,74 @@ impl TempFile {
             file: self.file.try_clone().await?,
             path: self.path.clone(),
         })
+    }
+
+    /// Returns the tokio file, or `None` if the file uses the `async-fs` backend.
+    ///
+    /// The file is a tokio file if a tokio runtime was current when the
+    /// `TempFile` opened it.
+    #[cfg_attr(docsrs, doc(cfg(feature = "tokio")))]
+    #[cfg(feature = "tokio")]
+    #[must_use]
+    pub fn as_tokio_file(&self) -> Option<&tokio::fs::File> {
+        match &self.file.inner {
+            handle::Inner::Tokio(file) => Some(file),
+            #[cfg(feature = "async-fs")]
+            handle::Inner::AsyncFs(_) => None,
+        }
+    }
+
+    /// Returns the `async-fs` file, or `None` if the file uses the tokio backend.
+    ///
+    /// The file is an `async-fs` file if no tokio runtime was current when the
+    /// `TempFile` opened it, or if the `tokio` feature is off.
+    #[cfg_attr(docsrs, doc(cfg(feature = "async-fs")))]
+    #[cfg(feature = "async-fs")]
+    #[must_use]
+    pub fn as_async_fs_file(&self) -> Option<&async_fs::File> {
+        match &self.file.inner {
+            handle::Inner::AsyncFs(file) => Some(file),
+            #[cfg(feature = "tokio")]
+            handle::Inner::Tokio(_) => None,
+        }
+    }
+
+    /// Syncs all data and metadata of the file to the disk.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error of the operating system if the sync fails.
+    pub async fn sync_all(&self) -> io::Result<()> {
+        self.file.sync_all().await
+    }
+
+    /// Syncs the data of the file to the disk. The metadata can stay unsynced.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error of the operating system if the sync fails.
+    pub async fn sync_data(&self) -> io::Result<()> {
+        self.file.sync_data().await
+    }
+
+    /// Sets the length of the file to `size` bytes. A longer file gets zero
+    /// bytes at the end, and a shorter file loses the bytes after `size`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error of the operating system if the file is not open to write, or
+    /// if the change of the length fails.
+    pub async fn set_len(&self, size: u64) -> io::Result<()> {
+        self.file.set_len(size).await
+    }
+
+    /// Returns the metadata of the file.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error of the operating system if the query fails.
+    pub async fn metadata(&self) -> io::Result<Metadata> {
+        self.file.metadata().await
     }
 
     /// Determines the ownership of the temporary file.
@@ -423,7 +511,8 @@ impl TempFile {
     /// turning the temporary file into a permanent one.
     ///
     /// This affects every clone that shares the same underlying file: none of
-    /// them will delete it when dropped.
+    /// them will delete it when dropped. The call does not flush: flush the
+    /// file first, or written data can be lost.
     ///
     /// ## Example
     ///
@@ -483,13 +572,24 @@ impl TempFile {
     ///
     /// # Errors
     ///
-    /// Returns a [`PersistError`] if the rename fails. The temporary file then stays at
-    /// [`PersistError::path`].
+    /// Returns a [`PersistError`] if the flush or the rename fails. The temporary file then
+    /// stays at [`PersistError::path`].
     pub async fn persist<P: AsRef<Path>>(self, target: P) -> Result<PathBuf, PersistError> {
-        let TempFile { file, path } = self;
+        let TempFile { mut file, path } = self;
+
+        // Data that is not flushed can be lost when the handle closes.
+        let flushed = poll_fn(|cx| file.poll_flush(cx)).await;
+
         // Close our handle before the rename: Windows refuses to move a file
         // while a handle to it is open.
         drop(file);
+
+        if let Err(e) = flushed {
+            return Err(PersistError {
+                error: Error::Io(e),
+                path: path.keep(),
+            });
+        }
 
         path.persist(target).await
     }
@@ -498,8 +598,8 @@ impl TempFile {
     /// This is useful for explicitly managing the lifecycle of the `TempFile`
     /// in an asynchronous context.
     ///
-    /// When this is the last reference to an owned file, the file is removed via
-    /// `tokio::fs::remove_file` without blocking the runtime. The synchronous
+    /// When this is the last reference to an owned file, the file is removed
+    /// with async I/O where the backend has it. The synchronous
     /// `Drop` remains armed as a backstop, so a cancelled or panicking
     /// `drop_async` still cleans up the file.
     ///
@@ -595,108 +695,12 @@ impl TempFile {
 /// The create is exclusive (`O_EXCL`). It fails if `path` exists, also if it
 /// is a symbolic link. One handle creates and serves the file, so no second
 /// file descriptor is necessary.
-async fn open_exclusive(path: PathBuf) -> io::Result<File> {
-    let mut options = OpenOptions::new();
-
-    options
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .await
+async fn open_exclusive(path: PathBuf) -> io::Result<FileHandle> {
+    FileHandle::open(&path, true, true).await
 }
 
 impl Debug for TempFile {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         write!(f, "{:?}", self.path)
-    }
-}
-
-/// Allows implicit treatment of `TempFile` as a File.
-impl Deref for TempFile {
-    type Target = File;
-
-    fn deref(&self) -> &Self::Target {
-        &self.file
-    }
-}
-
-/// Allows implicit treatment of `TempFile` as a mutable File.
-impl DerefMut for TempFile {
-    fn deref_mut(&mut self) -> &mut File {
-        &mut self.file
-    }
-}
-
-impl Borrow<File> for TempFile {
-    fn borrow(&self) -> &File {
-        &self.file
-    }
-}
-
-impl BorrowMut<File> for TempFile {
-    fn borrow_mut(&mut self) -> &mut File {
-        &mut self.file
-    }
-}
-
-impl AsRef<File> for TempFile {
-    fn as_ref(&self) -> &File {
-        &self.file
-    }
-}
-
-/// Forwarding `AsyncWrite` to the embedded File
-impl AsyncWrite for TempFile {
-    fn poll_write(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &[u8],
-    ) -> Poll<Result<usize, std::io::Error>> {
-        Pin::new(&mut self.file).poll_write(cx, buf)
-    }
-
-    fn poll_flush(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-    ) -> Poll<Result<(), std::io::Error>> {
-        Pin::new(&mut self.file).poll_flush(cx)
-    }
-
-    fn poll_shutdown(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-    ) -> Poll<Result<(), std::io::Error>> {
-        Pin::new(&mut self.file).poll_shutdown(cx)
-    }
-
-    fn poll_write_vectored(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        bufs: &[IoSlice<'_>],
-    ) -> Poll<Result<usize, std::io::Error>> {
-        Pin::new(&mut self.file).poll_write_vectored(cx, bufs)
-    }
-}
-
-/// Forwarding `AsyncRead` to the embedded File
-impl AsyncRead for TempFile {
-    fn poll_read(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &mut ReadBuf<'_>,
-    ) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut self.file).poll_read(cx, buf)
-    }
-}
-
-/// Forwarding `AsyncSeek` to the embedded File
-impl AsyncSeek for TempFile {
-    fn start_seek(mut self: Pin<&mut Self>, position: SeekFrom) -> std::io::Result<()> {
-        Pin::new(&mut self.file).start_seek(position)
-    }
-
-    fn poll_complete(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<u64>> {
-        Pin::new(&mut self.file).poll_complete(cx)
     }
 }

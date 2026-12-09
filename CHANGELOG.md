@@ -13,8 +13,25 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Previously such a name could resolve to the target directory itself or to a
   path outside it, which was then deleted on drop.
 
+### Added
+
+- `TempFile` works with every executor. The `async-fs` feature adds the
+  `futures-io` traits and a backend that needs no tokio runtime. The type selects
+  the backend when it opens the file.
+- `TempPath`, a temporary file without an open handle, and
+  `TempFileBuilder::create_path`.
+- `TempFile::sync_all`, `sync_data`, `set_len`, `metadata`, `as_tokio_file` and
+  `as_async_fs_file`.
+
 ### Changed
 
+- **Breaking:** `tokio` is now an optional feature, on by default. With
+  `default-features = false`, `TempFile` needs the `tokio` or the `async-fs`
+  feature.
+- **Breaking:** `TempFile` no longer implements `Deref`, `DerefMut`, `Borrow`,
+  `BorrowMut` and `AsRef` to `tokio::fs::File`. Use the methods of `TempFile`, or
+  `as_tokio_file` for the file itself.
+- `TempFile::persist` flushes the file before the move.
 - **Breaking:** the named constructors (`new_with_name*`, `new_with_uuid*`) now
   create exclusively and return an `AlreadyExists` I/O error if the name is
   taken, instead of opening an existing file (following symlinks) or adopting an

@@ -9,17 +9,14 @@
 [![unsafe forbidden](https://img.shields.io/badge/unsafe-forbidden-success.svg)](https://github.com/rust-secure-code/safety-dance/)
 
 Temporary files and directories for async code. Each one is deleted automatically when
-the last reference to it is dropped.
+the last reference to it is dropped. The types work with tokio, with smol and with every
+other executor.
 
-| Type | What it is | Executor | Feature |
-|---|---|---|---|
-| `TempFile` | An open file that wraps `tokio::fs::File` | tokio | `tokio` (default) |
-| `async_fs::TempFile` | An open file that implements the `futures-io` traits | smol and every other | `async-fs` |
-| `TempPath` | A temporary file without an open handle | every | none |
-| `TempDir` | A temporary directory | every | none |
-
-The two file types are different types with the same name in different modules. The
-examples below use the tokio type.
+| Type | What it is | Feature |
+|---|---|---|
+| `TempFile` | An open temporary file | `tokio` (default) or `async-fs` |
+| `TempPath` | A temporary file without an open handle | none |
+| `TempDir` | A temporary directory | none |
 
 ```rust
 use async_tempfile::TempFile;
@@ -71,38 +68,51 @@ async fn main() {
 
 ## Async runtimes
 
-### tokio
+`TempFile` is one type for every runtime. You do not select a backend in the code: the
+type selects it when it opens the file.
 
-`TempFile` at the crate root is the tokio type. It needs the `tokio` feature, which is on by
-default. It does not work on a different executor.
+| Enabled features | Where the call runs | Backend of the file |
+|---|---|---|
+| `tokio` (default) | inside a tokio runtime | `tokio::fs::File` |
+| `async-fs` | every executor | file of the [`async-fs`](https://crates.io/crates/async-fs) crate |
+| `tokio` and `async-fs` | inside a tokio runtime | `tokio::fs::File` |
+| `tokio` and `async-fs` | every other executor | file of the `async-fs` crate |
 
-### smol and other `futures-io` executors
+With only the `tokio` feature, `TempFile` needs a tokio runtime.
 
-The `async-fs` feature adds a second type, `async_fs::TempFile`. It is built on the
-[`async-fs`](https://crates.io/crates/async-fs) crate and implements the `futures-io`
-traits, so it works with smol and with every other executor. It does not change the tokio
-type, and both features can be on at the same time.
+The feature also selects the I/O traits. `tokio` adds the tokio traits (`tokio::io::AsyncRead`,
+`AsyncWrite`, `AsyncSeek`). `async-fs` adds the `futures-io` traits. With the two features,
+`TempFile` implements the two trait families, and each family works with each backend.
+
+For smol and other `futures-io` executors:
 
 ```toml
 async-tempfile = { version = "0.9", default-features = false, features = ["async-fs"] }
 ```
 
 ```rust,ignore
-use async_tempfile::async_fs::TempFile;
+use async_tempfile::TempFile;
 use futures_lite::io::AsyncWriteExt;
 
 let mut file = TempFile::new().await?;
 file.write_all(b"hello").await?;
-file.flush().await?; // async-fs can lose data that is not flushed
+file.flush().await?;
 
 file.drop_async().await;
 ```
 
-### Every other runtime
+Flush the file after the last write. The backends write on a thread pool, and data that is
+not flushed can be lost when the handle closes. `persist()` flushes for you.
 
-`TempDir` and `TempPath` work with every executor and need no feature. `TempPath` is a
-temporary file without an open handle: create the path with this crate, then open the file
-with the file type of your runtime.
+`TempFile` has the methods `sync_all`, `sync_data`, `set_len`, `metadata` and `try_clone`.
+For other methods of the file, `as_tokio_file()` and `as_async_fs_file()` return the file of
+the backend, or `None` if the file uses the other backend.
+
+### Runtimes with their own file type
+
+`TempDir` and `TempPath` need no feature. `TempPath` is a temporary file without an open
+handle: create the path with this crate, then open the file with the file type of your
+runtime.
 
 ```toml
 async-tempfile = { version = "0.9", default-features = false }
@@ -138,8 +148,8 @@ directory before it goes out of scope.
 
 | Feature | Default | Effect |
 |---|---|---|
-| `tokio` | yes | Adds the tokio `TempFile`, and uses `tokio::fs` inside a tokio runtime. |
-| `async-fs` | no | Adds `async_fs::TempFile` for executors based on `futures-io`, such as smol. |
+| `tokio` | yes | Adds `TempFile` with the tokio I/O traits, and uses `tokio::fs` inside a tokio runtime. |
+| `async-fs` | no | Adds `TempFile` with the `futures-io` traits for smol and other executors, and uses the `async-fs` crate outside a tokio runtime. |
 | `uuid` | no | Uses UUIDv4 names from the [`uuid`](https://crates.io/crates/uuid) crate and adds the `new_with_uuid*` constructors. |
 
 ## MSRV

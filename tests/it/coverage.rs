@@ -1,13 +1,11 @@
 //! Behavior tests that also exercise the thinner-covered corners of the API:
-//! error `Display`/`From`, the trait-forwarding impls (`Deref`/`Borrow`/`AsRef`,
-//! async I/O), the named/uuid constructors, and the `close`/`drop_async`
+//! error `Display`/`From`, the file methods and the raw-file accessor,
+//! async I/O, the named/uuid constructors, and the `close`/`drop_async`
 //! `NotFound` and error paths (which double as checks of the disarm-on-error
 //! contract).
 
 use async_tempfile::{Error, Ownership, PersistError, TempDir, TempFile};
-use std::borrow::{Borrow, BorrowMut};
 use std::io::SeekFrom;
-use tokio::fs::File;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
 fn unique(tag: &str) -> String {
@@ -88,16 +86,21 @@ async fn tempfile_reopen_and_clone() {
 // --- TempFile trait forwarding ----------------------------------------------
 
 #[tokio::test]
-async fn tempfile_deref_borrow_asref_and_debug() {
-    let mut f = TempFile::new().await.unwrap();
+async fn tempfile_file_methods_accessor_and_debug() {
+    let f = TempFile::new().await.unwrap();
 
-    assert_ne!(format!("{f:?}"), ""); // Debug -> TempFileCore Debug
+    assert_ne!(format!("{f:?}"), "");
 
-    let _: &File = &f; // Deref coercion -> Deref::deref
-    let _: &mut File = &mut f; // DerefMut coercion -> DerefMut::deref_mut
-    let _: &File = Borrow::<File>::borrow(&f); // Borrow<File>
-    let _: &mut File = BorrowMut::<File>::borrow_mut(&mut f); // BorrowMut<File>
-    let _: &File = f.as_ref(); // AsRef<File>
+    f.set_len(8).await.unwrap();
+    f.sync_data().await.unwrap();
+    f.sync_all().await.unwrap();
+    assert_eq!(f.metadata().await.unwrap().len(), 8);
+
+    // Inside a tokio runtime the file is a tokio file.
+    let raw = f.as_tokio_file().expect("the backend is tokio");
+    assert_eq!(raw.metadata().await.unwrap().len(), 8);
+    #[cfg(feature = "async-fs")]
+    assert!(f.as_async_fs_file().is_none());
 }
 
 #[tokio::test]

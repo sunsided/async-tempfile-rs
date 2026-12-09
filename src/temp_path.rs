@@ -221,7 +221,7 @@ impl TempPath {
     }
 
     /// Returns the path as the `PathBuf` that the value stores.
-    #[cfg(feature = "tokio")]
+    #[cfg(any(feature = "tokio", feature = "async-fs"))]
     pub(crate) fn path_buf(&self) -> &PathBuf {
         &self.core.path
     }

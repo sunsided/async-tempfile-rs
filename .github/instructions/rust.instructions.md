@@ -25,8 +25,9 @@ summary: House style: docs on every item, no mod.rs, no separators, blank lines,
 - Path operations go through `src/fs.rs`. Do not call `tokio::fs` for a path operation
   outside that module. Code that names tokio is behind the `tokio` feature.
   Code that names `async-fs` or `futures-io` is behind the `async-fs` feature.
-- The features are additive. Do not add a feature that changes a type which a different
-  feature also defines.
+- The features are additive. `TempFile` is one type for the two backends: a new method
+  must work with the tokio file and with the `async-fs` file. Do not add `Deref` to a file
+  type of one backend.
 - `Drop` implementations delete with `std::fs`. They must not block on a lock and must not
   enter the async runtime.
 - A caller-supplied name, prefix or suffix must pass `name_is_safe` or `affixes_are_safe`

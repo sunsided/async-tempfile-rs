@@ -3,9 +3,7 @@
 //! Temporary files and directories for async code. Each one is deleted
 //! automatically when the last reference to it is dropped.
 //!
-//! * `TempFile` is an open file based on `tokio::fs`. It needs the `tokio` feature.
-//! * `async_fs::TempFile` is an open file for executors based on `futures-io`, such as smol.
-//!   It needs the `async-fs` feature.
+//! * `TempFile` is an open file. It needs the `tokio` feature or the `async-fs` feature.
 //! * [`TempDir`] is a directory.
 //! * [`TempPath`] is a file without an open handle, for runtimes that have their own file type.
 //!
@@ -30,6 +28,13 @@
 //!
 //! ## Async runtimes
 //!
+//! `TempFile` is one type for every runtime. It selects its backend when it opens the file:
+//! a `tokio::fs::File` inside a tokio runtime with the `tokio` feature, and a file of the
+//! `async-fs` crate in all other cases with the `async-fs` feature. With only the `tokio`
+//! feature it needs a tokio runtime. It implements the tokio I/O traits with the `tokio`
+//! feature and the `futures-io` traits with the `async-fs` feature. The two features can be
+//! on at the same time.
+//!
 //! [`TempDir`] and [`TempPath`] work with every executor. Their async functions select the
 //! backend at the time of the call:
 //!
@@ -47,8 +52,10 @@
 //!
 //! ## Features
 //!
-//! * `tokio` - Enabled by default. Adds `TempFile`, and uses `tokio::fs` inside a tokio runtime.
-//! * `async-fs` - Adds `async_fs::TempFile`, which implements the `futures-io` traits.
+//! * `tokio` - Enabled by default. Adds `TempFile` with the tokio I/O traits, and uses
+//!   `tokio::fs` inside a tokio runtime.
+//! * `async-fs` - Adds `TempFile` with the `futures-io` traits for smol and other executors,
+//!   and uses the `async-fs` crate outside a tokio runtime.
 //! * `uuid` - Enables UUID-based random file name generation via the [`uuid`](https://crates.io/crates/uuid) crate
 //!   and the `new_with_uuid*` group of methods. Not enabled by default; `new`/`new_in` work without it.
 
@@ -57,9 +64,6 @@
 // This crate deletes files purely from safe code; no `unsafe` is permitted.
 #![forbid(unsafe_code)]
 
-#[cfg_attr(docsrs, doc(cfg(feature = "async-fs")))]
-#[cfg(feature = "async-fs")]
-pub mod async_fs;
 mod builder;
 mod errors;
 mod fs;
@@ -68,7 +72,7 @@ mod properties;
 mod random_name;
 mod temp_path;
 mod tempdir;
-#[cfg(feature = "tokio")]
+#[cfg(any(feature = "tokio", feature = "async-fs"))]
 mod tempfile;
 
 /// Doctests for the code examples in `README.md`. This module is not part of the API.
@@ -80,8 +84,8 @@ pub use builder::{TempDirBuilder, TempFileBuilder};
 pub use errors::{Error, PersistError};
 pub use temp_path::TempPath;
 pub use tempdir::TempDir;
-#[cfg_attr(docsrs, doc(cfg(feature = "tokio")))]
-#[cfg(feature = "tokio")]
+#[cfg_attr(docsrs, doc(cfg(any(feature = "tokio", feature = "async-fs"))))]
+#[cfg(any(feature = "tokio", feature = "async-fs"))]
 pub use tempfile::TempFile;
 
 use std::path::Path;
