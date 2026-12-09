@@ -7,7 +7,7 @@
 
 #![no_main]
 
-use async_tempfile::{TempDir, TempFile};
+use async_tempfile::{TempDir, TempFile, TempPath, async_fs};
 use libfuzzer_sys::fuzz_target;
 use std::path::Path;
 use std::sync::OnceLock;
@@ -38,44 +38,77 @@ fn assert_inside(path: &Path, root: &Path) {
     );
 }
 
+/// Gives the text to the constructors of the tokio `TempFile` and of `TempDir`.
+async fn check_tokio(first: &str, second: &str, root: &Path) {
+    let file = TempFile::builder()
+        .prefix(first)
+        .suffix(second)
+        .dir(root)
+        .create()
+        .await;
+    if let Ok(file) = file {
+        assert_inside(file.file_path(), root);
+    }
+
+    let dir = TempDir::builder()
+        .prefix(first)
+        .suffix(second)
+        .dir(root)
+        .create()
+        .await;
+    if let Ok(dir) = dir {
+        assert_inside(dir.dir_path(), root);
+    }
+
+    if let Ok(file) = TempFile::new_with_name_in(first, root).await {
+        assert_inside(file.file_path(), root);
+    }
+
+    if let Ok(dir) = TempDir::new_with_name_in(second, root).await {
+        assert_inside(dir.dir_path(), root);
+    }
+}
+
+/// Gives the text to the constructors of `TempPath` and of `async_fs::TempFile`.
+async fn check_other_backends(first: &str, second: &str, root: &Path) {
+    let path = TempPath::builder()
+        .prefix(first)
+        .suffix(second)
+        .dir(root)
+        .create_path()
+        .await;
+    if let Ok(path) = path {
+        assert_inside(path.path(), root);
+    }
+
+    let file = async_fs::TempFile::builder()
+        .prefix(second)
+        .suffix(first)
+        .dir(root)
+        .create_async_fs()
+        .await;
+    if let Ok(file) = file {
+        assert_inside(file.file_path(), root);
+    }
+
+    if let Ok(file) = async_fs::TempFile::new_with_name_in(second, root).await {
+        assert_inside(file.file_path(), root);
+    }
+}
+
 /// Creates entries from `first` and `second` in a new root directory and
 /// checks the location of each entry that the crate accepts.
 ///
-/// The text serves as a prefix and suffix pair, and `first` also serves as a
-/// full name. Rejected input is the expected result for most text.
+/// The text serves as a prefix and suffix pair, and as a full name. Rejected
+/// input is the expected result for most text.
 async fn check_names(first: &str, second: &str) {
     let root = TempDir::new()
         .await
         .expect("the system temporary directory is writable");
     let root_path = root.dir_path().as_path();
 
-    let file = TempFile::builder()
-        .prefix(first)
-        .suffix(second)
-        .dir(root_path)
-        .create()
-        .await;
-    if let Ok(file) = file {
-        assert_inside(file.file_path(), root_path);
-    }
-
-    let dir = TempDir::builder()
-        .prefix(first)
-        .suffix(second)
-        .dir(root_path)
-        .create()
-        .await;
-    if let Ok(dir) = dir {
-        assert_inside(dir.dir_path(), root_path);
-    }
-
-    if let Ok(file) = TempFile::new_with_name_in(first, root_path).await {
-        assert_inside(file.file_path(), root_path);
-    }
-
-    if let Ok(dir) = TempDir::new_with_name_in(second, root_path).await {
-        assert_inside(dir.dir_path(), root_path);
-    }
+    check_tokio(first, second, root_path).await;
+    check_other_backends(first, second, root_path).await;
 }
 
 fuzz_target!(|input: (String, String)| {

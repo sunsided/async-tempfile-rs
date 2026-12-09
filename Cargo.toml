@@ -1,12 +1,12 @@
 [package]
 name = "async-tempfile"
 version = "0.8.0"
-description = "Automatically deleted async I/O temporary files."
+description = "Automatically deleted async I/O temporary files and directories for tokio, smol and other executors."
 documentation = "https://docs.rs/async-tempfile"
 license = "MIT"
 authors = ["Markus Mayer"]
 repository = "https://github.com/sunsided/async-tempfile-rs"
-keywords = ["tokio", "temporary-files", "temp"]
+keywords = ["tokio", "smol", "temporary-files", "temp", "tempfile"]
 categories = ["asynchronous", "filesystem"]
 readme = "README.md"
 edition = "2024"
@@ -17,12 +17,18 @@ default = ["tokio"]
 # File I/O through `tokio::fs`, and the `TempFile` type.
 tokio = ["dep:tokio"]
 uuid = ["dep:uuid"]
+# File I/O through the `async-fs` crate for executors based on `futures-io`,
+# such as smol. Adds the `async_fs::TempFile` type.
+async-fs = ["dep:async-fs", "dep:futures-io"]
 
 [dependencies]
+async-fs = { version = "2.3.0", optional = true }
+futures-io = { version = "0.3.34", default-features = false, features = ["std"], optional = true }
 tokio = { version = "1.38.0", features = ["fs", "rt"], optional = true }
 uuid = { version = "1.9.1", features = ["v4"], optional = true }
 
 [dev-dependencies]
+futures-lite = "2.7.0"
 proptest = "1.11.0"
 tokio = { version = "1.38.0", features = ["fs", "rt-multi-thread", "macros", "rt", "time", "io-util"] }
 tokio-test = "0.4.4"

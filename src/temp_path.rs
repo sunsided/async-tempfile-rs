@@ -298,7 +298,7 @@ where
 /// Returns [`Error::InvalidDirectory`] if `dir` is not a directory, and
 /// [`Error::InvalidFile`] if `name` is not a single file name.
 /// Returns [`Error::Io`] with the error of `open` in all other cases.
-#[cfg(feature = "tokio")]
+#[cfg(any(feature = "tokio", feature = "async-fs"))]
 pub(crate) async fn create_named<T, F, Fut>(
     dir: &Path,
     name: &str,
