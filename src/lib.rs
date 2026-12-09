@@ -40,6 +40,11 @@ mod random_name;
 mod tempdir;
 mod tempfile;
 
+/// Doctests for the code examples in `README.md`. This module is not part of the API.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+mod readme_doctests {}
+
 pub use builder::{TempDirBuilder, TempFileBuilder};
 pub use errors::{Error, PersistError};
 pub use tempdir::TempDir;
