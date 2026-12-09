@@ -2,60 +2,33 @@
 
 use std::borrow::{Borrow, BorrowMut};
 use std::fmt::{Debug, Formatter};
-use std::io::{ErrorKind, IoSlice, SeekFrom};
+use std::io::{self, IoSlice, SeekFrom};
 use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::Arc;
 use std::task::{Context, Poll};
 use tokio::fs::{File, OpenOptions};
 use tokio::io::{AsyncRead, AsyncSeek, AsyncWrite, ReadBuf};
 
-use crate::random_name::random_core_name;
-use crate::{AtomicOwnership, Error, MAX_NAME_ATTEMPTS, Ownership, PersistError};
+use crate::temp_path::{self, FILE_PREFIX};
+use crate::{Error, Ownership, PersistError, TempPath};
 #[cfg(feature = "uuid")]
 use uuid::Uuid;
-
-/// Default prefix of a generated file name.
-pub(crate) const FILE_PREFIX: &str = "atmp_";
-
-/// How the underlying file should be opened or created.
-#[derive(Copy, Clone, Eq, PartialEq)]
-enum CreateMode {
-    /// Create a brand-new file, failing if it already exists (`O_EXCL`), to
-    /// avoid clobbering an existing file or following a planted symlink.
-    Exclusive,
-    /// Open an existing file without creating it. Used by `from_existing`.
-    OpenExisting,
-}
 
 /// A named temporary file that will be cleaned automatically
 /// after the last reference to it is dropped.
 pub struct TempFile {
     /// A local reference to the file. Used to write to or read from the file.
     ///
-    /// Field order matters: `file` is declared before `core` so that this local
-    /// handle is dropped (closed) before the shared `core` is released and the
+    /// Field order matters: `file` is declared before `path` so that this local
+    /// handle is dropped (closed) before the shared guard is released and the
     /// file is deleted. Required for correct deletion on Windows, which refuses
     /// to delete a file while a handle to it is open.
     file: File,
 
-    /// A shared pointer to the owned (or non-owned) file.
-    /// The `Arc` ensures that the enclosed file is kept alive
-    /// until all references to it are dropped.
-    core: Arc<TempFileCore>,
-}
-
-/// The instance that tracks the temporary file.
-/// If dropped, the file will be deleted.
-struct TempFileCore {
-    /// The path of the contained file.
-    path: PathBuf,
-
-    /// Whether the file specified in `path` is owned (and deleted on drop) or
-    /// merely borrowed. Stored atomically because it is read from `Drop`, which
-    /// must never block on a lock, and mutated by `keep`/`persist`/`drop_async`.
-    ownership: AtomicOwnership,
+    /// The shared guard of the path. It deletes the file when its last clone
+    /// is dropped.
+    path: TempPath,
 }
 
 impl TempFile {
@@ -127,7 +100,7 @@ impl TempFile {
     /// Returns [`Error::InvalidDirectory`] if the target directory does not exist or is not a
     /// directory.
     /// Returns [`Error::InvalidFile`] if `name` is not a single file name.
-    /// Returns [`Error::Io`] with [`ErrorKind::AlreadyExists`] if the name is already in use, or
+    /// Returns [`Error::Io`] with [`io::ErrorKind::AlreadyExists`] if the name is already in use, or
     /// with a different kind if the system cannot create the entry.
     pub async fn new_with_name<N: AsRef<str>>(name: N) -> Result<Self, Error> {
         Self::new_with_name_in(name, Self::default_dir()).await
@@ -166,7 +139,7 @@ impl TempFile {
     ///
     /// Returns [`Error::InvalidDirectory`] if the target directory does not exist or is not a
     /// directory.
-    /// Returns [`Error::Io`] with [`ErrorKind::AlreadyExists`] if the name is already in use, or
+    /// Returns [`Error::Io`] with [`io::ErrorKind::AlreadyExists`] if the name is already in use, or
     /// with a different kind if the system cannot create the entry.
     #[cfg_attr(docsrs, doc(cfg(feature = "uuid")))]
     #[cfg(feature = "uuid")]
@@ -225,7 +198,7 @@ impl TempFile {
     ///
     /// The file is created with an exclusive (`O_EXCL`) create: if `name`
     /// already exists in `dir` (including as a symlink) an
-    /// [`ErrorKind::AlreadyExists`] I/O error is returned rather than opening,
+    /// [`io::ErrorKind::AlreadyExists`] I/O error is returned rather than opening,
     /// and later deleting, somebody else's file. `name` must be a single file
     /// name; an empty name, `.`, `..`, an absolute path or anything containing
     /// a path separator is rejected with [`Error::InvalidFile`].
@@ -262,21 +235,16 @@ impl TempFile {
     /// Returns [`Error::InvalidDirectory`] if the target directory does not exist or is not a
     /// directory.
     /// Returns [`Error::InvalidFile`] if `name` is not a single file name.
-    /// Returns [`Error::Io`] with [`ErrorKind::AlreadyExists`] if the name is already in use, or
+    /// Returns [`Error::Io`] with [`io::ErrorKind::AlreadyExists`] if the name is already in use, or
     /// with a different kind if the system cannot create the entry.
     pub async fn new_with_name_in<N: AsRef<str>, P: Borrow<Path>>(
         name: N,
         dir: P,
     ) -> Result<Self, Error> {
-        let dir = dir.borrow();
-        if !crate::fs::is_dir(dir).await {
-            return Err(Error::InvalidDirectory);
-        }
-        if !crate::name_is_safe(name.as_ref()) {
-            return Err(Error::InvalidFile);
-        }
-        let path = dir.join(name.as_ref());
-        Self::new_internal(path, Ownership::Owned, CreateMode::Exclusive).await
+        let (file, path) =
+            temp_path::create_named(dir.borrow(), name.as_ref(), open_exclusive).await?;
+
+        Ok(Self { file, path })
     }
 
     /// Creates a new temporary file in the specified location.
@@ -314,7 +282,7 @@ impl TempFile {
     ///
     /// Returns [`Error::InvalidDirectory`] if the target directory does not exist or is not a
     /// directory.
-    /// Returns [`Error::Io`] with [`ErrorKind::AlreadyExists`] if the name is already in use, or
+    /// Returns [`Error::Io`] with [`io::ErrorKind::AlreadyExists`] if the name is already in use, or
     /// with a different kind if the system cannot create the entry.
     #[cfg_attr(docsrs, doc(cfg(feature = "uuid")))]
     #[cfg(feature = "uuid")]
@@ -344,10 +312,18 @@ impl TempFile {
         path: P,
         ownership: Ownership,
     ) -> Result<Self, Error> {
-        if !crate::fs::is_file(path.borrow()).await {
+        let path = path.borrow();
+        if !crate::fs::is_file(path).await {
             return Err(Error::InvalidFile);
         }
-        Self::new_internal(path, ownership, CreateMode::OpenExisting).await
+
+        // Open before the guard exists. A failed open must not delete the file.
+        let file = OpenOptions::new().read(true).write(true).open(path).await?;
+
+        Ok(Self {
+            file,
+            path: TempPath::guard(path.to_path_buf(), ownership),
+        })
     }
 
     /// Creates a builder for configuring a new temporary file
@@ -377,7 +353,7 @@ impl TempFile {
 
     /// Returns the path of the underlying temporary file.
     pub fn file_path(&self) -> &PathBuf {
-        &self.core.path
+        self.path.path_buf()
     }
 
     /// Opens a new `TempFile` instance in read-write mode.
@@ -389,11 +365,11 @@ impl TempFile {
         let file = OpenOptions::new()
             .read(true)
             .write(true)
-            .open(&self.core.path)
+            .open(self.path.path())
             .await?;
         Ok(TempFile {
             file,
-            core: self.core.clone(),
+            path: self.path.clone(),
         })
     }
 
@@ -406,11 +382,11 @@ impl TempFile {
         let file = OpenOptions::new()
             .read(true)
             .write(false)
-            .open(&self.core.path)
+            .open(self.path.path())
             .await?;
         Ok(TempFile {
             file,
-            core: self.core.clone(),
+            path: self.path.clone(),
         })
     }
 
@@ -424,7 +400,7 @@ impl TempFile {
     pub async fn try_clone(&self) -> Result<TempFile, Error> {
         Ok(TempFile {
             file: self.file.try_clone().await?,
-            core: self.core.clone(),
+            path: self.path.clone(),
         })
     }
 
@@ -440,7 +416,7 @@ impl TempFile {
     /// # });
     /// ```
     pub fn ownership(&self) -> Ownership {
-        self.core.ownership.get()
+        self.path.ownership()
     }
 
     /// Disables automatic deletion and returns the path of the underlying file,
@@ -465,15 +441,16 @@ impl TempFile {
     /// # });
     /// ```
     pub fn keep(self) -> PathBuf {
-        let path = self.core.path.clone();
-        self.core.ownership.set_borrowed();
-        path
+        let TempFile { file, path } = self;
+        drop(file);
+
+        path.keep()
     }
 
     /// Persists the temporary file by moving it to `target`, returning the new
     /// path. The file will no longer be deleted automatically.
     ///
-    /// The move is performed with [`tokio::fs::rename`] and therefore must stay
+    /// The move is performed with a rename and therefore must stay
     /// on the same filesystem (a cross-device move returns an error). Like any
     /// rename, it silently replaces a file that already exists at `target`.
     ///
@@ -509,27 +486,12 @@ impl TempFile {
     /// Returns a [`PersistError`] if the rename fails. The temporary file then stays at
     /// [`PersistError::path`].
     pub async fn persist<P: AsRef<Path>>(self, target: P) -> Result<PathBuf, PersistError> {
-        let target = target.as_ref().to_path_buf();
-        let TempFile { file, core } = self;
+        let TempFile { file, path } = self;
         // Close our handle before the rename: Windows refuses to move a file
         // while a handle to it is open.
         drop(file);
 
-        match crate::fs::rename(&core.path, &target).await {
-            Ok(()) => {
-                core.ownership.set_borrowed();
-                Ok(target)
-            }
-            Err(e) => {
-                // Preserve the caller's data: leave the temporary in place and
-                // report where it is, rather than deleting it on the way out.
-                core.ownership.set_borrowed();
-                Err(PersistError {
-                    error: Error::Io(e),
-                    path: core.path.clone(),
-                })
-            }
-        }
+        path.persist(target).await
     }
 
     /// Asynchronously drops the `TempFile`, ensuring any resources are properly released.
@@ -537,7 +499,7 @@ impl TempFile {
     /// in an asynchronous context.
     ///
     /// When this is the last reference to an owned file, the file is removed via
-    /// [`tokio::fs::remove_file`] without blocking the runtime. The synchronous
+    /// `tokio::fs::remove_file` without blocking the runtime. The synchronous
     /// `Drop` remains armed as a backstop, so a cancelled or panicking
     /// `drop_async` still cleans up the file.
     ///
@@ -557,29 +519,11 @@ impl TempFile {
     /// # });
     /// ```
     pub async fn drop_async(self) {
-        let TempFile { file, core } = self;
+        let TempFile { file, path } = self;
         // Close the local read-write handle before attempting deletion.
         drop(file);
 
-        // Only the sole owner removes the file asynchronously; otherwise the
-        // remaining references' `Drop` impls handle cleanup.
-        let Some(core) = Arc::into_inner(core) else {
-            return;
-        };
-
-        if core.ownership.is_owned() {
-            // `core` is still marked owned here. If this future is cancelled or
-            // panics at the await point, `core` is dropped and its synchronous
-            // `Drop` deletes the file. We disarm only after a confirmed removal.
-            match crate::fs::remove_file(&core.path).await {
-                Ok(()) => core.ownership.set_borrowed(),
-                Err(e) if e.kind() == ErrorKind::NotFound => core.ownership.set_borrowed(),
-                // Leave armed: the synchronous `Drop` below retries the removal.
-                Err(_) => {}
-            }
-        }
-
-        drop(core);
+        path.drop_async().await;
     }
 
     /// Closes the file, deleting it when this is the last reference to an owned
@@ -618,32 +562,12 @@ impl TempFile {
     /// Returns the I/O error of the removal if the system cannot delete the file. The file
     /// then stays in place.
     pub fn close(self) -> std::io::Result<()> {
-        let TempFile { file, core } = self;
+        let TempFile { file, path } = self;
         // Close the local read-write handle before attempting deletion (matters
         // on platforms that lock open files, such as Windows).
         drop(file);
 
-        // Only the sole owner removes the file; otherwise the remaining
-        // references' `Drop` impls handle cleanup.
-        let Some(core) = Arc::into_inner(core) else {
-            return Ok(());
-        };
-
-        if core.ownership.is_owned() {
-            match std::fs::remove_file(&core.path) {
-                Ok(()) => core.ownership.set_borrowed(),
-                Err(e) if e.kind() == ErrorKind::NotFound => core.ownership.set_borrowed(),
-                // Disarm and surface the error: leaving `core` armed would make
-                // the trailing `Drop` retry the identical syscall for nothing.
-                // The file is left in place for the caller to handle.
-                Err(e) => {
-                    core.ownership.set_borrowed();
-                    return Err(e);
-                }
-            }
-        }
-
-        Ok(())
+        path.close()
     }
 
     /// Creates a file named `{prefix}{random}{suffix}` with an unpredictable,
@@ -655,59 +579,9 @@ impl TempFile {
         prefix: &str,
         suffix: &str,
     ) -> Result<Self, Error> {
-        if !crate::fs::is_dir(dir).await {
-            return Err(Error::InvalidDirectory);
-        }
-        // Affixes are filename fragments, not paths: a separator would let the
-        // composed name escape `dir` (`../` traversal, or an absolute prefix
-        // replacing it via `Path::join`).
-        if !crate::affixes_are_safe(prefix, suffix) {
-            return Err(Error::InvalidAffix);
-        }
-        let mut last_err = None;
-        for _ in 0..MAX_NAME_ATTEMPTS {
-            let name = format!("{prefix}{}{suffix}", random_core_name());
-            match Self::new_internal(dir.join(name), Ownership::Owned, CreateMode::Exclusive).await
-            {
-                Ok(file) => return Ok(file),
-                Err(Error::Io(e)) if e.kind() == ErrorKind::AlreadyExists => {
-                    last_err = Some(Error::Io(e));
-                }
-                Err(e) => return Err(e),
-            }
-        }
-        Err(last_err.unwrap_or(Error::InvalidFile))
-    }
+        let (file, path) = temp_path::create_unique(dir, prefix, suffix, open_exclusive).await?;
 
-    /// Opens or creates the file at `path` as `mode` states, and wraps it with
-    /// the given `ownership`.
-    async fn new_internal<P: Borrow<Path>>(
-        path: P,
-        ownership: Ownership,
-        mode: CreateMode,
-    ) -> Result<Self, Error> {
-        let path = path.borrow();
-
-        // A single read-write handle both creates (per `mode`) and serves the
-        // file. Keeping just this one handle alive holds the inode open for the
-        // lifetime of the (shared) core, so no separate keep-alive handle is
-        // needed - that only wasted a file descriptor per file.
-        let mut options = OpenOptions::new();
-        options.read(true).write(true);
-        if mode == CreateMode::Exclusive {
-            options.create_new(true);
-        }
-
-        let file = options.open(path).await?;
-        let core = TempFileCore {
-            ownership: AtomicOwnership::new(ownership),
-            path: PathBuf::from(path),
-        };
-
-        Ok(Self {
-            file,
-            core: Arc::new(core),
-        })
+        Ok(Self { file, path })
     }
 
     /// Gets the default temporary file directory.
@@ -716,36 +590,25 @@ impl TempFile {
     }
 }
 
-/// Ensures that the underlying file is deleted if this is an owned instance.
-/// If the underlying file is not owned, this operation does nothing.
-impl Drop for TempFileCore {
-    fn drop(&mut self) {
-        // Ensure we don't drop borrowed files. Read via the lock-free atomic:
-        // `Drop` may run on a runtime worker thread and must never block.
-        if !self.ownership.is_owned() {
-            return;
-        }
+/// Creates the file `path` and opens it to read and write.
+///
+/// The create is exclusive (`O_EXCL`). It fails if `path` exists, also if it
+/// is a symbolic link. One handle creates and serves the file, so no second
+/// file descriptor is necessary.
+async fn open_exclusive(path: PathBuf) -> io::Result<File> {
+    let mut options = OpenOptions::new();
 
-        // The owning `TempFile`'s handle (declared before `core`) has already
-        // been closed by the time this runs, so the file can be deleted even on
-        // platforms that lock open files (Windows).
-        //
-        // Synchronous on purpose: `Drop` must not re-enter the async runtime, as
-        // it may run on a runtime worker thread. Use `drop_async` for an async
-        // deletion path at an explicit await point.
-        let _ = std::fs::remove_file(&self.path);
-    }
-}
-
-impl Debug for TempFileCore {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{:?}", self.path)
-    }
+    options
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .await
 }
 
 impl Debug for TempFile {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{:?}", self.core)
+        write!(f, "{:?}", self.path)
     }
 }
 

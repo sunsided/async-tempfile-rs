@@ -64,7 +64,11 @@ jobs:
           toolchain: stable
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: cargo-hack
+      # Most code is behind a feature, so one feature set does not see all of it.
+      - run: cargo hack --feature-powerset clippy --workspace --all-targets -- -D warnings
 
   style:
     name: style (separators, README links, typos)
@@ -120,7 +124,9 @@ jobs:
         with:
           tool: cargo-nextest
       - run: cargo nextest run --workspace --all-features
-      # The `uuid` feature gates API; the crate must also build and pass without it.
+      # Default features: tokio without uuid, which uses the built-in name generator.
+      - run: cargo nextest run --workspace
+      # No features: no tokio in the library, so all path operations use std::fs.
       - run: cargo nextest run --workspace --no-default-features
       - run: cargo test --workspace --all-features --doc
 

@@ -1,29 +1,43 @@
 //! # async-tempfile
 //!
-//! Provides the [`TempFile`] struct, an asynchronous wrapper based on `tokio::fs` for temporary
-//! files that will be automatically deleted when the last reference to the struct is dropped.
+//! Temporary files and directories for async code. Each one is deleted
+//! automatically when the last reference to it is dropped.
+//!
+//! * `TempFile` is an open file based on `tokio::fs`. It needs the `tokio` feature.
+//! * [`TempDir`] is a directory.
+//! * [`TempPath`] is a file without an open handle, for runtimes that have their own file type.
 //!
 //! ```
+//! # #[cfg(feature = "tokio")]
+//! # tokio_test::block_on(async {
 //! use async_tempfile::TempFile;
 //!
-//! #[tokio::main]
-//! async fn main() {
-//!     let parent = TempFile::new().await.unwrap();
+//! let parent = TempFile::new().await.unwrap();
 //!
-//!     // The cloned reference will not delete the file when dropped.
-//!     {
-//!         let nested = parent.open_rw().await.unwrap();
-//!         assert_eq!(nested.file_path(), parent.file_path());
-//!         assert!(nested.file_path().is_file());
-//!     }
-//!
-//!     // The file still exists; it will be deleted when `parent` is dropped.
-//!     assert!(parent.file_path().is_file());
+//! // The cloned reference will not delete the file when dropped.
+//! {
+//!     let nested = parent.open_rw().await.unwrap();
+//!     assert_eq!(nested.file_path(), parent.file_path());
+//!     assert!(nested.file_path().is_file());
 //! }
+//!
+//! // The file still exists; it will be deleted when `parent` is dropped.
+//! assert!(parent.file_path().is_file());
+//! # });
 //! ```
+//!
+//! ## Async runtimes
+//!
+//! [`TempDir`] and [`TempPath`] work with every executor. Inside a tokio runtime, and with
+//! the `tokio` feature, their async functions use `tokio::fs`. In all other cases they use
+//! `std::fs` on the calling thread. Each of these calls is one short system call, except
+//! [`TempDir::drop_async`], which deletes a directory tree.
+//!
+//! The cleanup in `Drop` and in `close` always uses `std::fs` and needs no runtime.
 //!
 //! ## Features
 //!
+//! * `tokio` - Enabled by default. Adds `TempFile`, and uses `tokio::fs` inside a tokio runtime.
 //! * `uuid` - Enables UUID-based random file name generation via the [`uuid`](https://crates.io/crates/uuid) crate
 //!   and the `new_with_uuid*` group of methods. Not enabled by default; `new`/`new_in` work without it.
 
@@ -38,17 +52,22 @@ mod fs;
 #[cfg(test)]
 mod properties;
 mod random_name;
+mod temp_path;
 mod tempdir;
+#[cfg(feature = "tokio")]
 mod tempfile;
 
 /// Doctests for the code examples in `README.md`. This module is not part of the API.
-#[cfg(doctest)]
+#[cfg(all(doctest, feature = "tokio"))]
 #[doc = include_str!("../README.md")]
 mod readme_doctests {}
 
 pub use builder::{TempDirBuilder, TempFileBuilder};
 pub use errors::{Error, PersistError};
+pub use temp_path::TempPath;
 pub use tempdir::TempDir;
+#[cfg_attr(docsrs, doc(cfg(feature = "tokio")))]
+#[cfg(feature = "tokio")]
 pub use tempfile::TempFile;
 
 use std::path::Path;
@@ -100,11 +119,11 @@ pub(crate) const MAX_NAME_ATTEMPTS: usize = 16;
 /// Determines the ownership of a temporary file or directory.
 #[derive(Debug, Eq, PartialEq, Copy, Clone)]
 pub enum Ownership {
-    /// The file or directory is owned by [`TempFile`] and will be deleted when
-    /// the last reference to it is dropped.
+    /// The value owns the file or directory. The last reference deletes it
+    /// when it is dropped.
     Owned,
-    /// The file or directory is borrowed by [`TempFile`] and will be left untouched
-    /// when the last reference to it is dropped.
+    /// The value borrows the file or directory. A drop of the last reference
+    /// leaves it in place.
     Borrowed,
 }
 

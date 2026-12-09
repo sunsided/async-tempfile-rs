@@ -22,6 +22,8 @@ summary: House style: docs on every item, no mod.rs, no separators, blank lines,
   `#[expect(lint, reason = "...")]`. Never use `#[allow]`. Never suppress a lint at crate
   level.
 - Do not use `unsafe`. The crate root has `#![forbid(unsafe_code)]`.
+- Path operations go through `src/fs.rs`. Do not call `tokio::fs` for a path operation
+  outside that module. Code that names tokio is behind the `tokio` feature.
 - `Drop` implementations delete with `std::fs`. They must not block on a lock and must not
   enter the async runtime.
 - A caller-supplied name, prefix or suffix must pass `name_is_safe` or `affixes_are_safe`

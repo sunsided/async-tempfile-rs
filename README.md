@@ -8,9 +8,9 @@
 [![MSRV](https://img.shields.io/crates/msrv/async-tempfile)](https://crates.io/crates/async-tempfile)
 [![unsafe forbidden](https://img.shields.io/badge/unsafe-forbidden-success.svg)](https://github.com/rust-secure-code/safety-dance/)
 
-Provides the `TempFile` struct, an asynchronous wrapper based on `tokio::fs`
-for temporary files that will be automatically deleted when the last reference to
-the struct is dropped.
+Temporary files and directories for async code. Each one is deleted automatically when
+the last reference to it is dropped. `TempFile` is an asynchronous wrapper based on
+`tokio::fs`; `TempDir` and `TempPath` work with every executor.
 
 ```rust
 use async_tempfile::TempFile;
@@ -62,14 +62,40 @@ async fn main() {
 
 ## Async runtimes
 
-The crate uses [tokio](https://crates.io/crates/tokio) for file I/O. The cleanup does not
-need a runtime: `Drop` and `close()` delete with `std::fs`, so they work on any thread and
-in any executor.
+`TempFile` is an open file based on [tokio](https://crates.io/crates/tokio) and needs the
+`tokio` feature, which is on by default.
+
+`TempDir` and `TempPath` work with every executor. `TempPath` is a temporary file without
+an open handle: create the path with this crate, then open the file with the file type of
+your runtime.
+
+```rust
+use async_tempfile::TempPath;
+
+#[tokio::main]
+async fn main() {
+    let path = TempPath::new().await.unwrap();
+
+    // Any file API can open the path. The file is deleted when `path` is dropped.
+    std::fs::write(&path, b"hello").unwrap();
+}
+```
+
+Inside a tokio runtime, and with the `tokio` feature, the async functions of `TempDir` and
+`TempPath` use `tokio::fs`. In all other cases they use `std::fs` on the calling thread.
+The cleanup in `Drop` and in `close()` always uses `std::fs` and needs no runtime.
+
+To use the crate without tokio:
+
+```toml
+async-tempfile = { version = "0.9", default-features = false }
+```
 
 ## Features
 
 | Feature | Default | Effect |
 |---|---|---|
+| `tokio` | yes | Adds `TempFile`, and uses `tokio::fs` inside a tokio runtime. |
 | `uuid` | no | Uses UUIDv4 names from the [`uuid`](https://crates.io/crates/uuid) crate and adds the `new_with_uuid*` constructors. |
 
 ## MSRV
