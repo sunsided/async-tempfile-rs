@@ -102,6 +102,8 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo doc --workspace --all-features --no-deps --document-private-items
+      # The docs must also build when the tokio-only items do not exist.
+      - run: cargo doc --workspace --no-default-features --no-deps --document-private-items
 
   test:
     name: test (${{ matrix.os }})

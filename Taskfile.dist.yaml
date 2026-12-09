@@ -170,6 +170,8 @@ tasks:
       RUSTDOCFLAGS: -D warnings
     cmds:
       - cargo doc --workspace --all-features --no-deps --document-private-items {{.CLI_ARGS}}
+      # The docs must also build when the tokio-only items do not exist.
+      - cargo doc --workspace --no-default-features --no-deps --document-private-items
 
   doc:open:
     desc: Build and open rustdoc in the browser
