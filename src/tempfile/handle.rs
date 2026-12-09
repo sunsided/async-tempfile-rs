@@ -1,4 +1,6 @@
-//! The open file of a [`TempFile`](super::TempFile) and the choice of its backend.
+//! The open file of a [`TempFileOn`](super::TempFileOn) and the choice of its backend.
+
+use crate::backend::sealed::Choice;
 
 use std::fs::Metadata;
 #[cfg(all(feature = "tokio", feature = "async-fs"))]
@@ -9,14 +11,17 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 
 /// The file type of the backend that opened the file.
+///
+/// The files are large values. The box keeps a `TempFileOn` small, so that a
+/// move of it, or a `Result` that returns it as the error, stays cheap.
 pub(super) enum Inner {
     /// A file of the tokio runtime.
     #[cfg(feature = "tokio")]
-    Tokio(tokio::fs::File),
+    Tokio(Box<tokio::fs::File>),
 
     /// A file of the `async-fs` crate. It works with every executor.
     #[cfg(feature = "async-fs")]
-    AsyncFs(async_fs::File),
+    AsyncFs(Box<async_fs::File>),
 }
 
 /// An open file, and the seek state that the trait adapters need.
@@ -76,20 +81,20 @@ impl FileHandle {
 
     /// Opens `path` to read, and also to write if `write` is `true`. With
     /// `create_new` the call creates the file and fails if the path exists.
-    ///
-    /// Inside a tokio runtime, and with the `tokio` feature, the file is a
-    /// tokio file. In all other cases it is an `async-fs` file. With only the
-    /// `tokio` feature it is always a tokio file, which needs a tokio runtime.
-    pub(super) async fn open(path: &Path, write: bool, create_new: bool) -> io::Result<Self> {
-        #[cfg(all(feature = "tokio", feature = "async-fs"))]
-        if !crate::fs::in_tokio() {
-            return open_async_fs(path, write, create_new).await.map(Self::new);
-        }
-
-        #[cfg(feature = "tokio")]
-        let inner = open_tokio(path, write, create_new).await;
-        #[cfg(not(feature = "tokio"))]
-        let inner = open_async_fs(path, write, create_new).await;
+    /// `choice` selects the backend.
+    pub(super) async fn open(
+        path: &Path,
+        write: bool,
+        create_new: bool,
+        choice: Choice,
+    ) -> io::Result<Self> {
+        let inner = match choice {
+            Choice::Dynamic => open_dynamic(path, write, create_new).await,
+            #[cfg(feature = "tokio")]
+            Choice::Tokio => open_tokio(path, write, create_new).await,
+            #[cfg(feature = "async-fs")]
+            Choice::AsyncFs => open_async_fs(path, write, create_new).await,
+        };
 
         inner.map(Self::new)
     }
@@ -106,9 +111,14 @@ impl FileHandle {
     pub(super) async fn try_clone(&self) -> io::Result<Self> {
         match &self.inner {
             #[cfg(feature = "tokio")]
-            Inner::Tokio(file) => file.try_clone().await.map(Inner::Tokio).map(Self::new),
+            Inner::Tokio(file) => file
+                .try_clone()
+                .await
+                .map(|file| Self::new(Inner::Tokio(Box::new(file)))),
             #[cfg(feature = "async-fs")]
-            Inner::AsyncFs(file) => duplicate(file).map(Inner::AsyncFs).map(Self::new),
+            Inner::AsyncFs(file) => {
+                duplicate(file).map(|file| Self::new(Inner::AsyncFs(Box::new(file))))
+            }
         }
     }
 
@@ -161,13 +171,35 @@ impl FileHandle {
     }
 }
 
+/// Opens `path` with the backend that fits the caller.
+///
+/// Inside a tokio runtime, and with the `tokio` feature, the file is a tokio
+/// file. In all other cases it is an `async-fs` file. With only the `tokio`
+/// feature it is always a tokio file, which needs a tokio runtime.
+async fn open_dynamic(path: &Path, write: bool, create_new: bool) -> io::Result<Inner> {
+    #[cfg(all(feature = "tokio", feature = "async-fs"))]
+    if !crate::fs::in_tokio() {
+        return open_async_fs(path, write, create_new).await;
+    }
+
+    #[cfg(feature = "tokio")]
+    let inner = open_tokio(path, write, create_new).await;
+    #[cfg(not(feature = "tokio"))]
+    let inner = open_async_fs(path, write, create_new).await;
+
+    inner
+}
+
 /// Opens `path` as a tokio file.
 #[cfg(feature = "tokio")]
 async fn open_tokio(path: &Path, write: bool, create_new: bool) -> io::Result<Inner> {
     let mut options = tokio::fs::OpenOptions::new();
     options.read(true).write(write).create_new(create_new);
 
-    options.open(path).await.map(Inner::Tokio)
+    options
+        .open(path)
+        .await
+        .map(|file| Inner::Tokio(Box::new(file)))
 }
 
 /// Opens `path` as an `async-fs` file.
@@ -176,7 +208,10 @@ async fn open_async_fs(path: &Path, write: bool, create_new: bool) -> io::Result
     let mut options = async_fs::OpenOptions::new();
     options.read(true).write(write).create_new(create_new);
 
-    options.open(path).await.map(Inner::AsyncFs)
+    options
+        .open(path)
+        .await
+        .map(|file| Inner::AsyncFs(Box::new(file)))
 }
 
 /// Duplicates the handle of an `async-fs` file. The crate has no function

@@ -88,8 +88,31 @@ impl TempFileBuilder {
     #[cfg_attr(docsrs, doc(cfg(any(feature = "tokio", feature = "async-fs"))))]
     #[cfg(any(feature = "tokio", feature = "async-fs"))]
     pub async fn create(self) -> Result<TempFile, Error> {
+        self.create_on().await
+    }
+
+    /// Creates the temporary file with the configured options and with the
+    /// backend `B`, for example as a `TokioTempFile`.
+    ///
+    /// ```
+    /// # #[cfg(feature = "tokio")]
+    /// # let _ = tokio_test::block_on(async {
+    /// # use async_tempfile::{TempFile, TokioTempFile, Error};
+    /// let file: TokioTempFile = TempFile::builder().prefix("log_").create_on().await?;
+    /// # Ok::<(), Error>(())
+    /// # });
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`TempFileBuilder::create`].
+    #[cfg_attr(docsrs, doc(cfg(any(feature = "tokio", feature = "async-fs"))))]
+    #[cfg(any(feature = "tokio", feature = "async-fs"))]
+    pub async fn create_on<B: crate::backend::Backend>(
+        self,
+    ) -> Result<crate::TempFileOn<B>, Error> {
         let dir = self.dir.unwrap_or_else(std::env::temp_dir);
-        TempFile::create_with_affixes(&dir, &self.prefix, &self.suffix).await
+        crate::TempFileOn::create_with_affixes(&dir, &self.prefix, &self.suffix).await
     }
 
     /// Creates the empty temporary file with the configured options and

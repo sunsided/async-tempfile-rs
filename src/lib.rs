@@ -35,6 +35,9 @@
 //! feature and the `futures-io` traits with the `async-fs` feature. The two features can be
 //! on at the same time.
 //!
+//! `TokioTempFile` and `AsyncFsTempFile` are the same type with a fixed backend. They have
+//! `Deref` to the file of that backend. See the `backend` module.
+//!
 //! [`TempDir`] and [`TempPath`] work with every executor. Their async functions select the
 //! backend at the time of the call:
 //!
@@ -64,6 +67,9 @@
 // This crate deletes files purely from safe code; no `unsafe` is permitted.
 #![forbid(unsafe_code)]
 
+#[cfg_attr(docsrs, doc(cfg(any(feature = "tokio", feature = "async-fs"))))]
+#[cfg(any(feature = "tokio", feature = "async-fs"))]
+pub mod backend;
 mod builder;
 mod errors;
 mod fs;
@@ -84,9 +90,15 @@ pub use builder::{TempDirBuilder, TempFileBuilder};
 pub use errors::{Error, PersistError};
 pub use temp_path::TempPath;
 pub use tempdir::TempDir;
+#[cfg_attr(docsrs, doc(cfg(feature = "async-fs")))]
+#[cfg(feature = "async-fs")]
+pub use tempfile::AsyncFsTempFile;
+#[cfg_attr(docsrs, doc(cfg(feature = "tokio")))]
+#[cfg(feature = "tokio")]
+pub use tempfile::TokioTempFile;
 #[cfg_attr(docsrs, doc(cfg(any(feature = "tokio", feature = "async-fs"))))]
 #[cfg(any(feature = "tokio", feature = "async-fs"))]
-pub use tempfile::TempFile;
+pub use tempfile::{TempFile, TempFileOn};
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};

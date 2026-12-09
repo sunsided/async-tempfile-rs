@@ -1,10 +1,11 @@
-//! The `futures-io` traits for [`TempFile`].
+//! The `futures-io` traits for [`TempFileOn`].
 //!
 //! An `async-fs` file serves the traits directly. For a tokio file a small
 //! adapter converts the buffer type and the seek model.
 
-use super::TempFile;
+use super::TempFileOn;
 use super::handle::Inner;
+use crate::backend::Backend;
 use futures_io::{AsyncRead, AsyncSeek, AsyncWrite};
 use std::io::{self, IoSlice, SeekFrom};
 use std::pin::Pin;
@@ -12,7 +13,7 @@ use std::pin::Pin;
 use std::task::ready;
 use std::task::{Context, Poll};
 
-impl AsyncRead for TempFile {
+impl<B: Backend> AsyncRead for TempFileOn<B> {
     fn poll_read(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -35,7 +36,7 @@ impl AsyncRead for TempFile {
     }
 }
 
-impl AsyncWrite for TempFile {
+impl<B: Backend> AsyncWrite for TempFileOn<B> {
     fn poll_write(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -61,7 +62,7 @@ impl AsyncWrite for TempFile {
     }
 }
 
-impl AsyncSeek for TempFile {
+impl<B: Backend> AsyncSeek for TempFileOn<B> {
     fn poll_seek(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,

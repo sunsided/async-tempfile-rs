@@ -104,9 +104,37 @@ file.drop_async().await;
 Flush the file after the last write. The backends write on a thread pool, and data that is
 not flushed can be lost when the handle closes. `persist()` flushes for you.
 
+### A fixed backend, with `Deref` to the file
+
 `TempFile` has the methods `sync_all`, `sync_data`, `set_len`, `metadata` and `try_clone`.
-For other methods of the file, `as_tokio_file()` and `as_async_fs_file()` return the file of
-the backend, or `None` if the file uses the other backend.
+For all other methods of the file, use a branded alias. It is the same type with a fixed
+backend, and it has `Deref` to the file of that backend:
+
+| Alias | Backend | `Deref` target |
+|---|---|---|
+| `TempFile` | selected when the file opens | none |
+| `TokioTempFile` | always tokio | `tokio::fs::File` |
+| `AsyncFsTempFile` | always `async-fs` | `async_fs::File` |
+
+```rust
+use async_tempfile::TokioTempFile;
+
+#[tokio::main]
+async fn main() {
+    let file = TokioTempFile::new().await.unwrap();
+
+    // A method of `tokio::fs::File`, through `Deref`.
+    let permissions = file.metadata().await.unwrap().permissions();
+    file.set_permissions(permissions).await.unwrap();
+}
+```
+
+Code that used `Deref` with version 0.8 needs one change:
+`use async_tempfile::TokioTempFile as TempFile;`.
+
+`into_tokio()` and `into_async_fs()` brand an existing `TempFile`, and `into_dynamic()`
+removes the brand. Without a brand, `as_tokio_file()` and `as_async_fs_file()` return the
+file of the backend, or `None` if the file uses the other backend.
 
 ### Runtimes with their own file type
 

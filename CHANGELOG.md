@@ -22,6 +22,9 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `TempFileBuilder::create_path`.
 - `TempFile::sync_all`, `sync_data`, `set_len`, `metadata`, `as_tokio_file` and
   `as_async_fs_file`.
+- `TokioTempFile` and `AsyncFsTempFile`: the same type with a fixed backend and
+  with `Deref` to the file of that backend. `TempFileBuilder::create_on` and
+  `into_tokio`, `into_async_fs`, `into_dynamic` convert between them.
 
 ### Changed
 
@@ -29,8 +32,9 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `default-features = false`, `TempFile` needs the `tokio` or the `async-fs`
   feature.
 - **Breaking:** `TempFile` no longer implements `Deref`, `DerefMut`, `Borrow`,
-  `BorrowMut` and `AsRef` to `tokio::fs::File`. Use the methods of `TempFile`, or
-  `as_tokio_file` for the file itself.
+  `BorrowMut` and `AsRef` to `tokio::fs::File`. `TokioTempFile` has them: change
+  the import to `use async_tempfile::TokioTempFile as TempFile;`.
+- **Breaking:** `TempFile` is now a type alias of `TempFileOn<Dynamic>`.
 - `TempFile::persist` flushes the file before the move.
 - **Breaking:** the named constructors (`new_with_name*`, `new_with_uuid*`) now
   create exclusively and return an `AlreadyExists` I/O error if the name is

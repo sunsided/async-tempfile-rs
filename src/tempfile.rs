@@ -1,5 +1,6 @@
-//! The [`TempFile`] type.
+//! The [`TempFileOn`] type and its aliases.
 
+mod branded;
 #[cfg(feature = "async-fs")]
 mod futures_traits;
 mod handle;
@@ -7,11 +8,13 @@ mod handle;
 mod tokio_traits;
 
 use self::handle::FileHandle;
+use crate::backend::{Backend, Dynamic};
 use std::borrow::Borrow;
 use std::fmt::{Debug, Formatter};
 use std::fs::Metadata;
 use std::future::poll_fn;
 use std::io;
+use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
 use crate::temp_path::{self, FILE_PREFIX};
@@ -22,10 +25,20 @@ use uuid::Uuid;
 /// A named temporary file that will be cleaned automatically
 /// after the last reference to it is dropped.
 ///
+/// The type parameter `B` selects the backend of the file. Use the aliases:
+///
+/// * [`TempFile`] selects the backend when it opens the file. It works with
+///   every executor.
+/// * `TokioTempFile` always holds a `tokio::fs::File` and has `Deref` to it.
+/// * `AsyncFsTempFile` always holds a file of the `async-fs` crate and has
+///   `Deref` to it.
+///
+/// All of them have the same functions. Call the constructors through an
+/// alias, for example `TempFile::new()`.
+///
 /// ## Async runtimes
 ///
-/// The type works with every executor. It selects the backend when it opens
-/// the file:
+/// [`TempFile`] selects the backend when it opens the file:
 ///
 /// * Inside a tokio runtime, and with the `tokio` feature, the file is a
 ///   `tokio::fs::File`.
@@ -41,9 +54,9 @@ use uuid::Uuid;
 ///
 /// The backends write on a thread pool. Written data that is not flushed can
 /// be lost when the handle closes. Flush the file after the last write.
-/// [`TempFile::persist`] flushes for you. [`TempFile::keep`] is synchronous
-/// and cannot flush.
-pub struct TempFile {
+/// [`TempFileOn::persist`] flushes for you. [`TempFileOn::keep`] is
+/// synchronous and cannot flush.
+pub struct TempFileOn<B: Backend = Dynamic> {
     /// A local reference to the file. Used to write to or read from the file.
     ///
     /// Field order matters: `file` is declared before `path` so that this local
@@ -55,9 +68,50 @@ pub struct TempFile {
     /// The shared guard of the path. It deletes the file when its last clone
     /// is dropped.
     path: TempPath,
+
+    /// The marker of the backend. It holds no data.
+    backend: PhantomData<fn() -> B>,
 }
 
-impl TempFile {
+/// A temporary file that works with every executor. It selects its backend
+/// when it opens the file. See [`TempFileOn`] for all functions.
+pub type TempFile = TempFileOn<Dynamic>;
+
+/// A temporary file that always holds a `tokio::fs::File`, with `Deref` to
+/// that file. It needs a tokio runtime. See [`TempFileOn`] for all functions.
+///
+/// ```
+/// # use async_tempfile::{TokioTempFile, Error};
+/// # let _ = tokio_test::block_on(async {
+/// let file = TokioTempFile::new().await?;
+///
+/// // A method of `tokio::fs::File`, through `Deref`.
+/// let permissions = file.metadata().await?.permissions();
+/// file.set_permissions(permissions).await?;
+/// # Ok::<(), Error>(())
+/// # });
+/// ```
+#[cfg_attr(docsrs, doc(cfg(feature = "tokio")))]
+#[cfg(feature = "tokio")]
+pub type TokioTempFile = TempFileOn<crate::backend::Tokio>;
+
+/// A temporary file that always holds a file of the `async-fs` crate, with
+/// `Deref` to that file. It works with every executor. See [`TempFileOn`] for
+/// all functions.
+#[cfg_attr(docsrs, doc(cfg(feature = "async-fs")))]
+#[cfg(feature = "async-fs")]
+pub type AsyncFsTempFile = TempFileOn<crate::backend::AsyncFs>;
+
+impl<B: Backend> TempFileOn<B> {
+    /// Joins an open file and the guard of its path.
+    fn from_parts(file: FileHandle, path: TempPath) -> Self {
+        Self {
+            file,
+            path,
+            backend: PhantomData,
+        }
+    }
+
     /// Creates a new temporary file in the default location.
     /// When the instance goes out of scope, the file will be deleted.
     ///
@@ -268,9 +322,9 @@ impl TempFile {
         dir: P,
     ) -> Result<Self, Error> {
         let (file, path) =
-            temp_path::create_named(dir.borrow(), name.as_ref(), open_exclusive).await?;
+            temp_path::create_named(dir.borrow(), name.as_ref(), open_exclusive::<B>).await?;
 
-        Ok(Self { file, path })
+        Ok(Self::from_parts(file, path))
     }
 
     /// Creates a new temporary file in the specified location.
@@ -344,12 +398,12 @@ impl TempFile {
         }
 
         // Open before the guard exists. A failed open must not delete the file.
-        let file = FileHandle::open(path, true, false).await?;
+        let file = FileHandle::open(path, true, false, B::CHOICE).await?;
 
-        Ok(Self {
+        Ok(Self::from_parts(
             file,
-            path: TempPath::guard(path.to_path_buf(), ownership),
-        })
+            TempPath::guard(path.to_path_buf(), ownership),
+        ))
     }
 
     /// Creates a builder for configuring a new temporary file
@@ -378,6 +432,7 @@ impl TempFile {
     }
 
     /// Returns the path of the underlying temporary file.
+    #[must_use]
     pub fn file_path(&self) -> &PathBuf {
         self.path.path_buf()
     }
@@ -387,13 +442,10 @@ impl TempFile {
     /// # Errors
     ///
     /// Returns [`Error::Io`] if the system cannot open the file to read and write.
-    pub async fn open_rw(&self) -> Result<TempFile, Error> {
-        let file = FileHandle::open(self.path.path(), true, false).await?;
+    pub async fn open_rw(&self) -> Result<Self, Error> {
+        let file = FileHandle::open(self.path.path(), true, false, B::CHOICE).await?;
 
-        Ok(TempFile {
-            file,
-            path: self.path.clone(),
-        })
+        Ok(Self::from_parts(file, self.path.clone()))
     }
 
     /// Opens a new `TempFile` instance in read-only mode.
@@ -401,13 +453,10 @@ impl TempFile {
     /// # Errors
     ///
     /// Returns [`Error::Io`] if the system cannot open the file to read.
-    pub async fn open_ro(&self) -> Result<TempFile, Error> {
-        let file = FileHandle::open(self.path.path(), false, false).await?;
+    pub async fn open_ro(&self) -> Result<Self, Error> {
+        let file = FileHandle::open(self.path.path(), false, false, B::CHOICE).await?;
 
-        Ok(TempFile {
-            file,
-            path: self.path.clone(),
-        })
+        Ok(Self::from_parts(file, self.path.clone()))
     }
 
     /// Creates a new `TempFile` instance that shares the same underlying
@@ -417,11 +466,10 @@ impl TempFile {
     /// # Errors
     ///
     /// Returns [`Error::Io`] if the system cannot duplicate the file handle.
-    pub async fn try_clone(&self) -> Result<TempFile, Error> {
-        Ok(TempFile {
-            file: self.file.try_clone().await?,
-            path: self.path.clone(),
-        })
+    pub async fn try_clone(&self) -> Result<Self, Error> {
+        let file = self.file.try_clone().await?;
+
+        Ok(Self::from_parts(file, self.path.clone()))
     }
 
     /// Returns the tokio file, or `None` if the file uses the `async-fs` backend.
@@ -433,7 +481,7 @@ impl TempFile {
     #[must_use]
     pub fn as_tokio_file(&self) -> Option<&tokio::fs::File> {
         match &self.file.inner {
-            handle::Inner::Tokio(file) => Some(file),
+            handle::Inner::Tokio(file) => Some(&**file),
             #[cfg(feature = "async-fs")]
             handle::Inner::AsyncFs(_) => None,
         }
@@ -448,7 +496,7 @@ impl TempFile {
     #[must_use]
     pub fn as_async_fs_file(&self) -> Option<&async_fs::File> {
         match &self.file.inner {
-            handle::Inner::AsyncFs(file) => Some(file),
+            handle::Inner::AsyncFs(file) => Some(&**file),
             #[cfg(feature = "tokio")]
             handle::Inner::Tokio(_) => None,
         }
@@ -503,6 +551,7 @@ impl TempFile {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// # });
     /// ```
+    #[must_use]
     pub fn ownership(&self) -> Ownership {
         self.path.ownership()
     }
@@ -529,8 +578,9 @@ impl TempFile {
     /// # Ok::<(), Error>(())
     /// # });
     /// ```
+    #[must_use]
     pub fn keep(self) -> PathBuf {
-        let TempFile { file, path } = self;
+        let Self { file, path, .. } = self;
         drop(file);
 
         path.keep()
@@ -546,7 +596,7 @@ impl TempFile {
     /// On failure the temporary file is **not** deleted: it is left at its
     /// original location and that path is returned in [`PersistError::path`], so
     /// no data is lost on a cross-device or permission error. The caller may
-    /// re-wrap it with [`TempFile::from_existing`] to restore automatic cleanup,
+    /// re-wrap it with [`TempFileOn::from_existing`] to restore automatic cleanup,
     /// or delete it. The local handle is closed before the rename so the move
     /// also succeeds on Windows.
     ///
@@ -575,7 +625,7 @@ impl TempFile {
     /// Returns a [`PersistError`] if the flush or the rename fails. The temporary file then
     /// stays at [`PersistError::path`].
     pub async fn persist<P: AsRef<Path>>(self, target: P) -> Result<PathBuf, PersistError> {
-        let TempFile { mut file, path } = self;
+        let Self { mut file, path, .. } = self;
 
         // Data that is not flushed can be lost when the handle closes.
         let flushed = poll_fn(|cx| file.poll_flush(cx)).await;
@@ -619,7 +669,7 @@ impl TempFile {
     /// # });
     /// ```
     pub async fn drop_async(self) {
-        let TempFile { file, path } = self;
+        let Self { file, path, .. } = self;
         // Close the local read-write handle before attempting deletion.
         drop(file);
 
@@ -662,7 +712,7 @@ impl TempFile {
     /// Returns the I/O error of the removal if the system cannot delete the file. The file
     /// then stays in place.
     pub fn close(self) -> std::io::Result<()> {
-        let TempFile { file, path } = self;
+        let Self { file, path, .. } = self;
         // Close the local read-write handle before attempting deletion (matters
         // on platforms that lock open files, such as Windows).
         drop(file);
@@ -679,9 +729,10 @@ impl TempFile {
         prefix: &str,
         suffix: &str,
     ) -> Result<Self, Error> {
-        let (file, path) = temp_path::create_unique(dir, prefix, suffix, open_exclusive).await?;
+        let (file, path) =
+            temp_path::create_unique(dir, prefix, suffix, open_exclusive::<B>).await?;
 
-        Ok(Self { file, path })
+        Ok(Self::from_parts(file, path))
     }
 
     /// Gets the default temporary file directory.
@@ -695,11 +746,11 @@ impl TempFile {
 /// The create is exclusive (`O_EXCL`). It fails if `path` exists, also if it
 /// is a symbolic link. One handle creates and serves the file, so no second
 /// file descriptor is necessary.
-async fn open_exclusive(path: PathBuf) -> io::Result<FileHandle> {
-    FileHandle::open(&path, true, true).await
+async fn open_exclusive<B: Backend>(path: PathBuf) -> io::Result<FileHandle> {
+    FileHandle::open(&path, true, true, B::CHOICE).await
 }
 
-impl Debug for TempFile {
+impl<B: Backend> Debug for TempFileOn<B> {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         write!(f, "{:?}", self.path)
     }
