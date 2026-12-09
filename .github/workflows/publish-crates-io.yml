@@ -36,6 +36,7 @@ jobs:
       - run: cargo nextest run --workspace --all-features --locked
       - run: cargo nextest run --workspace --locked
       - run: cargo nextest run --workspace --no-default-features --locked
+      - run: cargo nextest run --workspace --no-default-features --features async-fs --locked
       - run: cargo test --workspace --all-features --doc --locked
 
   crates-io:

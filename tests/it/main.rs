@@ -5,6 +5,8 @@
 
 #[cfg(feature = "tokio")]
 mod adversarial_affixes;
+#[cfg(feature = "async-fs")]
+mod async_fs;
 #[cfg(feature = "tokio")]
 mod basics;
 #[cfg(feature = "tokio")]

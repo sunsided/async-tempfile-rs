@@ -4,6 +4,8 @@
 //! automatically when the last reference to it is dropped.
 //!
 //! * `TempFile` is an open file based on `tokio::fs`. It needs the `tokio` feature.
+//! * `async_fs::TempFile` is an open file for executors based on `futures-io`, such as smol.
+//!   It needs the `async-fs` feature.
 //! * [`TempDir`] is a directory.
 //! * [`TempPath`] is a file without an open handle, for runtimes that have their own file type.
 //!
@@ -28,16 +30,25 @@
 //!
 //! ## Async runtimes
 //!
-//! [`TempDir`] and [`TempPath`] work with every executor. Inside a tokio runtime, and with
-//! the `tokio` feature, their async functions use `tokio::fs`. In all other cases they use
-//! `std::fs` on the calling thread. Each of these calls is one short system call, except
-//! [`TempDir::drop_async`], which deletes a directory tree.
+//! [`TempDir`] and [`TempPath`] work with every executor. Their async functions select the
+//! backend at the time of the call:
+//!
+//! 1. Inside a tokio runtime, and with the `tokio` feature, they use `tokio::fs`.
+//! 2. Otherwise, with the `async-fs` feature, they use the `async-fs` crate, which does not
+//!    block the executor.
+//! 3. Otherwise they use `std::fs` on the calling thread. Each of these calls is one short
+//!    system call, except [`TempDir::drop_async`], which deletes a directory tree.
 //!
 //! The cleanup in `Drop` and in `close` always uses `std::fs` and needs no runtime.
+//!
+//! `Drop` of a [`TempDir`] deletes the full directory tree on the thread that drops it. For a
+//! directory with many entries this blocks the executor. Call [`TempDir::drop_async`] on such
+//! a directory before it goes out of scope.
 //!
 //! ## Features
 //!
 //! * `tokio` - Enabled by default. Adds `TempFile`, and uses `tokio::fs` inside a tokio runtime.
+//! * `async-fs` - Adds `async_fs::TempFile`, which implements the `futures-io` traits.
 //! * `uuid` - Enables UUID-based random file name generation via the [`uuid`](https://crates.io/crates/uuid) crate
 //!   and the `new_with_uuid*` group of methods. Not enabled by default; `new`/`new_in` work without it.
 
@@ -46,6 +57,9 @@
 // This crate deletes files purely from safe code; no `unsafe` is permitted.
 #![forbid(unsafe_code)]
 
+#[cfg_attr(docsrs, doc(cfg(feature = "async-fs")))]
+#[cfg(feature = "async-fs")]
+pub mod async_fs;
 mod builder;
 mod errors;
 mod fs;

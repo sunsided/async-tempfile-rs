@@ -16,6 +16,7 @@ tokio = { version = "1.38.0", features = ["rt"] }
 
 [dependencies.async-tempfile]
 path = ".."
+features = ["async-fs"]
 
 [[bin]]
 name = "name_validation"

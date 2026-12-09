@@ -1,26 +1,34 @@
-//! Tests for `TempPath`, and for `TempDir` and `TempPath` without a runtime.
+//! Tests for `TempPath`, and for `TempDir` and `TempPath` without a tokio runtime.
 //!
-//! These tests need no crate feature. The tests that use `now` call no
-//! runtime: the futures must complete on the first poll, because the crate
-//! then uses `std::fs` on the calling thread.
+//! These tests need no crate feature and start no tokio runtime. Without the
+//! `async-fs` feature the crate then uses `std::fs` on the calling thread, so
+//! each future must complete on the first poll. With the `async-fs` feature
+//! the work runs on a thread pool, and a minimal executor drives the future.
 
 use async_tempfile::{Error, Ownership, TempDir, TempPath};
 use std::future::Future;
-use std::pin::pin;
-use std::task::{Context, Poll, Waker};
 
 /// Polls `future` one time without a runtime and returns its output.
 ///
 /// # Panics
 ///
 /// Panics if the future is not ready on the first poll.
+#[cfg(not(feature = "async-fs"))]
 fn now<F: Future>(future: F) -> F::Output {
+    use std::task::{Context, Poll, Waker};
+
     let mut context = Context::from_waker(Waker::noop());
 
-    match pin!(future).poll(&mut context) {
+    match std::pin::pin!(future).poll(&mut context) {
         Poll::Ready(output) => output,
         Poll::Pending => panic!("the future must complete without a runtime"),
     }
+}
+
+/// Runs `future` to completion on a minimal executor that is not tokio.
+#[cfg(feature = "async-fs")]
+fn now<F: Future>(future: F) -> F::Output {
+    futures_lite::future::block_on(future)
 }
 
 #[test]

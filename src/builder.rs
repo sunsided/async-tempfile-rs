@@ -92,6 +92,23 @@ impl TempFileBuilder {
         TempFile::create_with_affixes(&dir, &self.prefix, &self.suffix).await
     }
 
+    /// Creates the temporary file with the configured options as an
+    /// [`async_fs::TempFile`](crate::async_fs::TempFile).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidDirectory`] if the target directory does not exist or is not a
+    /// directory.
+    /// Returns [`Error::InvalidAffix`] if the prefix or the suffix contains a path separator or
+    /// a drive prefix.
+    /// Returns [`Error::Io`] if the system cannot create the file.
+    #[cfg_attr(docsrs, doc(cfg(feature = "async-fs")))]
+    #[cfg(feature = "async-fs")]
+    pub async fn create_async_fs(self) -> Result<crate::async_fs::TempFile, Error> {
+        let dir = self.dir.unwrap_or_else(std::env::temp_dir);
+        crate::async_fs::TempFile::create_with_affixes(&dir, &self.prefix, &self.suffix).await
+    }
+
     /// Creates the empty temporary file with the configured options and
     /// returns the guard of its path. This needs no async runtime.
     ///

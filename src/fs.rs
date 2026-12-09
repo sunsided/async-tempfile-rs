@@ -6,11 +6,14 @@
 //! 1. With the `tokio` feature, and if the caller runs inside a tokio runtime,
 //!    the operation uses `tokio::fs`. It then runs on the blocking pool of that
 //!    runtime.
-//! 2. In all other cases the operation uses `std::fs` on the calling thread.
+//! 2. With the `async-fs` feature, the operation uses the `async-fs` crate. It
+//!    then runs on the thread pool of the `blocking` crate, which works with
+//!    every executor.
+//! 3. In all other cases the operation uses `std::fs` on the calling thread.
 //!
-//! The check at the time of the call keeps the `tokio` feature additive. A
-//! dependency graph can enable the feature for a crate that uses a different
-//! executor, and `tokio::fs` would panic there.
+//! The check at the time of the call keeps the features additive. A
+//! dependency graph can enable the `tokio` feature for a crate that uses a
+//! different executor, and `tokio::fs` would panic there.
 
 use std::fs::Metadata;
 use std::io;
@@ -22,8 +25,8 @@ fn in_tokio() -> bool {
     tokio::runtime::Handle::try_current().is_ok()
 }
 
-/// Calls the function of the same name and arguments in `tokio::fs` or in
-/// `std::fs`, as the module documentation states.
+/// Calls the function of the same name and arguments in `tokio::fs`, in
+/// `async_fs` or in `std::fs`, as the module documentation states.
 macro_rules! dispatch {
     ($op:ident($($arg:expr),+)) => {{
         #[cfg(feature = "tokio")]
@@ -31,13 +34,18 @@ macro_rules! dispatch {
             return tokio::fs::$op($($arg),+).await;
         }
 
-        std::fs::$op($($arg),+)
+        #[cfg(feature = "async-fs")]
+        let result = ::async_fs::$op($($arg),+).await;
+        #[cfg(not(feature = "async-fs"))]
+        let result = std::fs::$op($($arg),+);
+
+        result
     }};
 }
 
 /// Returns the metadata of `path`.
 #[cfg_attr(
-    not(feature = "tokio"),
+    not(any(feature = "tokio", feature = "async-fs")),
     expect(
         clippy::unused_async,
         reason = "the signature is the same for each backend"
@@ -59,7 +67,7 @@ pub(crate) async fn is_file(path: &Path) -> bool {
 
 /// Creates the directory `path`. The call fails if `path` exists.
 #[cfg_attr(
-    not(feature = "tokio"),
+    not(any(feature = "tokio", feature = "async-fs")),
     expect(
         clippy::unused_async,
         reason = "the signature is the same for each backend"
@@ -72,7 +80,7 @@ pub(crate) async fn create_dir(path: &Path) -> io::Result<()> {
 /// Creates the empty file `path` and closes it. The call fails if `path`
 /// exists, also if it is a symbolic link.
 #[cfg_attr(
-    not(feature = "tokio"),
+    not(any(feature = "tokio", feature = "async-fs")),
     expect(
         clippy::unused_async,
         reason = "the signature is the same for each backend"
@@ -91,14 +99,28 @@ pub(crate) async fn create_new_file(path: &Path) -> io::Result<()> {
             .map(drop);
     }
 
-    let mut options = std::fs::OpenOptions::new();
+    #[cfg(feature = "async-fs")]
+    let result = {
+        let mut options = ::async_fs::OpenOptions::new();
+        options
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .await
+            .map(drop)
+    };
+    #[cfg(not(feature = "async-fs"))]
+    let result = {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true).open(path).map(drop)
+    };
 
-    options.write(true).create_new(true).open(path).map(drop)
+    result
 }
 
 /// Moves `from` to `to`. Both paths must be on the same file system.
 #[cfg_attr(
-    not(feature = "tokio"),
+    not(any(feature = "tokio", feature = "async-fs")),
     expect(
         clippy::unused_async,
         reason = "the signature is the same for each backend"
@@ -110,7 +132,7 @@ pub(crate) async fn rename(from: &Path, to: &Path) -> io::Result<()> {
 
 /// Deletes the file `path`.
 #[cfg_attr(
-    not(feature = "tokio"),
+    not(any(feature = "tokio", feature = "async-fs")),
     expect(
         clippy::unused_async,
         reason = "the signature is the same for each backend"
@@ -122,7 +144,7 @@ pub(crate) async fn remove_file(path: &Path) -> io::Result<()> {
 
 /// Deletes the directory `path` and all of its contents.
 #[cfg_attr(
-    not(feature = "tokio"),
+    not(any(feature = "tokio", feature = "async-fs")),
     expect(
         clippy::unused_async,
         reason = "the signature is the same for each backend"

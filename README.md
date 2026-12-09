@@ -81,9 +81,41 @@ async fn main() {
 }
 ```
 
-Inside a tokio runtime, and with the `tokio` feature, the async functions of `TempDir` and
-`TempPath` use `tokio::fs`. In all other cases they use `std::fs` on the calling thread.
+The async functions of `TempDir` and `TempPath` select the backend at the time of the call:
+
+1. Inside a tokio runtime, and with the `tokio` feature, they use `tokio::fs`.
+2. Otherwise, with the `async-fs` feature, they use the `async-fs` crate.
+3. Otherwise they use `std::fs` on the calling thread.
+
 The cleanup in `Drop` and in `close()` always uses `std::fs` and needs no runtime.
+
+`Drop` of a `TempDir` deletes the full directory tree on the thread that drops it. For a
+directory with many entries this blocks the executor. Call `drop_async().await` on such a
+directory before it goes out of scope.
+
+### smol and other `futures-io` executors
+
+The `async-fs` feature adds `async_fs::TempFile`. It is built on the
+[`async-fs`](https://crates.io/crates/async-fs) crate and implements the `futures-io`
+traits, so it works with smol and with every other executor.
+
+```toml
+async-tempfile = { version = "0.9", default-features = false, features = ["async-fs"] }
+```
+
+```rust,ignore
+use async_tempfile::async_fs::TempFile;
+use futures_lite::io::AsyncWriteExt;
+
+let mut file = TempFile::new().await?;
+file.write_all(b"hello").await?;
+file.flush().await?; // async-fs can lose data that is not flushed
+
+file.drop_async().await;
+```
+
+The example is not a doctest, because the README doctests run with the default features.
+Both features can be on at the same time. Each one adds its own type.
 
 To use the crate without tokio:
 
@@ -96,6 +128,7 @@ async-tempfile = { version = "0.9", default-features = false }
 | Feature | Default | Effect |
 |---|---|---|
 | `tokio` | yes | Adds `TempFile`, and uses `tokio::fs` inside a tokio runtime. |
+| `async-fs` | no | Adds `async_fs::TempFile` for executors based on `futures-io`, such as smol. |
 | `uuid` | no | Uses UUIDv4 names from the [`uuid`](https://crates.io/crates/uuid) crate and adds the `new_with_uuid*` constructors. |
 
 ## MSRV
