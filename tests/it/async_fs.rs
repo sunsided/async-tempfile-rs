@@ -212,7 +212,12 @@ fn uuid_constructors_create_exclusively() {
 #[test]
 fn trait_forwarding_reaches_the_file() {
     block_on(async {
-        let name = format!("async_fs_forwarding_{}.bin", std::process::id());
+        // The process ID and the clock make the name unique in the shared directory.
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let name = format!("async_fs_forwarding_{}_{nanos}.bin", std::process::id());
         let mut file = TempFile::new_with_name(&name).await.unwrap();
         let location = file.file_path().to_path_buf();
         assert_eq!(location.file_name().unwrap().to_string_lossy(), name);
