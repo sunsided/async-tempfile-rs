@@ -269,7 +269,7 @@ impl TempFile {
         dir: P,
     ) -> Result<Self, Error> {
         let dir = dir.borrow();
-        if !crate::path_is_dir(dir).await {
+        if !crate::fs::is_dir(dir).await {
             return Err(Error::InvalidDirectory);
         }
         if !crate::name_is_safe(name.as_ref()) {
@@ -344,7 +344,7 @@ impl TempFile {
         path: P,
         ownership: Ownership,
     ) -> Result<Self, Error> {
-        if !crate::path_is_file(path.borrow()).await {
+        if !crate::fs::is_file(path.borrow()).await {
             return Err(Error::InvalidFile);
         }
         Self::new_internal(path, ownership, CreateMode::OpenExisting).await
@@ -515,7 +515,7 @@ impl TempFile {
         // while a handle to it is open.
         drop(file);
 
-        match tokio::fs::rename(&core.path, &target).await {
+        match crate::fs::rename(&core.path, &target).await {
             Ok(()) => {
                 core.ownership.set_borrowed();
                 Ok(target)
@@ -571,7 +571,7 @@ impl TempFile {
             // `core` is still marked owned here. If this future is cancelled or
             // panics at the await point, `core` is dropped and its synchronous
             // `Drop` deletes the file. We disarm only after a confirmed removal.
-            match tokio::fs::remove_file(&core.path).await {
+            match crate::fs::remove_file(&core.path).await {
                 Ok(()) => core.ownership.set_borrowed(),
                 Err(e) if e.kind() == ErrorKind::NotFound => core.ownership.set_borrowed(),
                 // Leave armed: the synchronous `Drop` below retries the removal.
@@ -655,7 +655,7 @@ impl TempFile {
         prefix: &str,
         suffix: &str,
     ) -> Result<Self, Error> {
-        if !crate::path_is_dir(dir).await {
+        if !crate::fs::is_dir(dir).await {
             return Err(Error::InvalidDirectory);
         }
         // Affixes are filename fragments, not paths: a separator would let the
