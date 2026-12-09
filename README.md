@@ -171,6 +171,16 @@ The cleanup in `Drop` and in `close()` always uses `std::fs` and needs no runtim
 directory with many entries this blocks the executor. Call `drop_async().await` on such a
 directory before it goes out of scope.
 
+## Examples
+
+The [`examples`](https://github.com/sunsided/async-tempfile-rs/tree/main/examples) directory
+has one program for each runtime family:
+
+```sh
+cargo run --example tokio
+cargo run --example async_fs --no-default-features --features async-fs
+```
+
 ## Features
 
 | Feature | Default | Effect |

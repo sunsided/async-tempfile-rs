@@ -78,6 +78,12 @@ tasks:
       - cmd: cargo test --workspace --all-targets --no-default-features --features async-fs {{.CLI_ARGS}}
         if: '[ "{{.NEXTEST}}" = "no" ]'
 
+  examples:
+    desc: Run the examples, each with the features of its runtime
+    cmds:
+      - cargo run --example tokio
+      - cargo run --example async_fs --no-default-features --features async-fs
+
   test:doc:
     desc: Run doctests with all features (nextest does not run them)
     aliases: [test:docs]
@@ -239,6 +245,7 @@ tasks:
       - task: test:default
       - task: test:nofeatures
       - task: test:asyncfs
+      - task: examples
       - task: deny
       - task: msrv
       - task: fuzz:build

@@ -132,6 +132,9 @@ jobs:
       - run: cargo nextest run --workspace --no-default-features
       # Only async-fs: the futures-io file type without tokio in the library.
       - run: cargo nextest run --workspace --no-default-features --features async-fs
+      # The examples must run, each with the features of its runtime.
+      - run: cargo run --example tokio
+      - run: cargo run --example async_fs --no-default-features --features async-fs
       - run: cargo test --workspace --all-features --doc
 
   coverage:
