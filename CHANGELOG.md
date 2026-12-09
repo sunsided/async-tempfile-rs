@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.1](https://github.com/sunsided/async-tempfile-rs/compare/v0.9.0...v0.9.1) - 2026-12-09
+
+### Changed
+
+- Write the publish log outside the checkout
+
 ## [0.9.0](https://github.com/sunsided/async-tempfile-rs/compare/v0.8.0...v0.9.0) - 2026-12-09
 
 ### Added
