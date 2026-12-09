@@ -5,6 +5,43 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
+## [0.9.0](https://github.com/sunsided/async-tempfile-rs/compare/v0.8.0...v0.9.0) - 2026-12-09
+
+### Added
+
+- Add runnable examples for tokio and for async-fs
+- Add mutable file accessors and test a drop during a write
+- Add branded TempFile aliases with Deref to the file
+- Add an async-fs backend with futures-io traits
+- Add the strict lint table, clippy.toml and rustfmt.toml
+- Add release-plz and tag-driven publishing to crates.io
+- Add CONTRIBUTING.md
+- Add git hooks and Copilot review instructions
+- Add a fuzz target for name validation
+- Add REUSE metadata for the MIT license
+- Add cargo-deny and group Dependabot updates
+- Add Codecov configuration
+
+### Changed
+
+- Check the backend in the one function that changes a marker
+- Unify TempFile into one type for every runtime
+- State in the README that there are two TempFile types
+- Document the cost of the TempDir drop
+- Make the name in the forwarding test unique
+- Test the trait forwarding of the async-fs TempFile
+- Build the docs also without the tokio feature
+- Make tokio an optional feature and add the TempPath guard
+- Route path operations through a private fs shim ([#21](https://github.com/sunsided/async-tempfile-rs/pull/21))
+- Build the fuzz targets for the glibc target in CI
+- Clear the pedantic and documentation lint findings
+- Move the integration tests into one tests/it crate
+- Test the README examples and add the missing README sections
+- Reject drive prefixes in affixes and add name properties
+- Replace rust.yml with hardened CI and mirror it in the Taskfile
+- Make named constructors exclusive and reject unsafe names ([#18](https://github.com/sunsided/async-tempfile-rs/pull/18))
+- Backfill 0.8.0 changelog (close, InvalidAffix, coverage) ([#17](https://github.com/sunsided/async-tempfile-rs/pull/17))
+
 ### Fixed
 
 - `TempFile::new_with_name*` and `TempDir::new_with_name*` now reject names that
