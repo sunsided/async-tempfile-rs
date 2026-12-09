@@ -1,3 +1,5 @@
+//! The [`TempDir`] type and the core that deletes its directory.
+
 use crate::random_name::random_core_name;
 use crate::{AtomicOwnership, Error, MAX_NAME_ATTEMPTS, Ownership, PersistError};
 use std::borrow::Borrow;
@@ -9,6 +11,7 @@ use std::sync::Arc;
 #[cfg(feature = "uuid")]
 use uuid::Uuid;
 
+/// Default prefix of a generated directory name.
 pub(crate) const DIR_PREFIX: &str = "atmpd_";
 
 /// How the underlying directory should be created.
@@ -69,6 +72,12 @@ impl TempDir {
     /// # Ok::<(), Error>(())
     /// # });
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidDirectory`] if the root directory does not exist or is not a
+    /// directory.
+    /// Returns [`Error::Io`] if the system cannot create the directory.
     pub async fn new() -> Result<Self, Error> {
         Self::new_in(Self::default_dir()).await
     }
@@ -102,6 +111,13 @@ impl TempDir {
     /// # Ok::<(), Error>(())
     /// # });
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidDirectory`] if the root directory does not exist or is not a
+    /// directory, or if `name` is not a single directory name.
+    /// Returns [`Error::Io`] with [`ErrorKind::AlreadyExists`] if the name is already in use, or
+    /// with a different kind if the system cannot create the entry.
     pub async fn new_with_name<N: AsRef<str>>(name: N) -> Result<Self, Error> {
         Self::new_with_name_in(name, Self::default_dir()).await
     }
@@ -134,6 +150,13 @@ impl TempDir {
     /// # Ok::<(), Error>(())
     /// # });
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidDirectory`] if the root directory does not exist or is not a
+    /// directory.
+    /// Returns [`Error::Io`] with [`ErrorKind::AlreadyExists`] if the name is already in use, or
+    /// with a different kind if the system cannot create the entry.
     #[cfg_attr(docsrs, doc(cfg(feature = "uuid")))]
     #[cfg(feature = "uuid")]
     pub async fn new_with_uuid(uuid: Uuid) -> Result<Self, Error> {
@@ -148,7 +171,7 @@ impl TempDir {
     ///
     /// ## Crate Features
     ///
-    /// * `uuid` - When the `uuid` crate feature is enabled, a random UUIDv4 is used to
+    /// * `uuid` - When the `uuid` crate feature is enabled, a random `UUIDv4` is used to
     ///   generate the temporary directory name.
     ///
     /// ## Arguments
@@ -175,6 +198,13 @@ impl TempDir {
     /// assert!(fs::metadata(dir_path).await.is_err());
     /// # Ok::<(), Error>(())
     /// # });
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidDirectory`] if the root directory does not exist or is not a
+    /// directory.
+    /// Returns [`Error::Io`] if the system cannot create the directory.
     pub async fn new_in<P: Borrow<Path>>(root_dir: P) -> Result<Self, Error> {
         Self::create_with_affixes(root_dir.borrow(), DIR_PREFIX, "").await
     }
@@ -215,6 +245,13 @@ impl TempDir {
     /// # Ok::<(), Error>(())
     /// # });
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidDirectory`] if the root directory does not exist or is not a
+    /// directory, or if `name` is not a single directory name.
+    /// Returns [`Error::Io`] with [`ErrorKind::AlreadyExists`] if the name is already in use, or
+    /// with a different kind if the system cannot create the entry.
     pub async fn new_with_name_in<N: AsRef<str>, P: Borrow<Path>>(
         name: N,
         root_dir: P,
@@ -260,6 +297,13 @@ impl TempDir {
     /// # Ok::<(), Error>(())
     /// # });
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidDirectory`] if the root directory does not exist or is not a
+    /// directory.
+    /// Returns [`Error::Io`] with [`ErrorKind::AlreadyExists`] if the name is already in use, or
+    /// with a different kind if the system cannot create the entry.
     #[cfg_attr(docsrs, doc(cfg(feature = "uuid")))]
     #[cfg(feature = "uuid")]
     pub async fn new_with_uuid_in<P: Borrow<Path>>(uuid: Uuid, root_dir: P) -> Result<Self, Error> {
@@ -275,6 +319,10 @@ impl TempDir {
     ///
     /// * `path` - The path of the directory to wrap.
     /// * `ownership` - The ownership of the directory.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidDirectory`] if `path` is not an existing directory.
     pub async fn from_existing(path: PathBuf, ownership: Ownership) -> Result<Self, Error> {
         if !crate::path_is_dir(&path).await {
             return Err(Error::InvalidDirectory);
@@ -300,11 +348,13 @@ impl TempDir {
     /// # Ok::<(), Error>(())
     /// # });
     /// ```
+    #[must_use]
     pub fn builder() -> crate::TempDirBuilder {
         crate::TempDirBuilder::new()
     }
 
     /// Returns the path of the underlying temporary directory.
+    #[must_use]
     pub fn dir_path(&self) -> &PathBuf {
         &self.core.path
     }
@@ -312,6 +362,16 @@ impl TempDir {
     /// Creates a new [`TempDir`] instance that shares the same underlying
     /// directory as the existing [`TempDir`] instance. The directory is removed
     /// once the last of the shared instances is dropped.
+    ///
+    /// # Errors
+    ///
+    /// This function never returns an error. The `Result` keeps the signature equal to
+    /// [`TempFile::try_clone`](crate::TempFile::try_clone).
+    #[expect(
+        clippy::unused_async,
+        clippy::unused_async_trait_impl,
+        reason = "public API: the signature stays equal to TempFile::try_clone"
+    )]
     pub async fn try_clone(&self) -> Result<TempDir, Error> {
         Ok(TempDir {
             core: self.core.clone(),
@@ -329,6 +389,7 @@ impl TempDir {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// # });
     /// ```
+    #[must_use]
     pub fn ownership(&self) -> Ownership {
         self.core.ownership.get()
     }
@@ -354,6 +415,7 @@ impl TempDir {
     /// # Ok::<(), Error>(())
     /// # });
     /// ```
+    #[must_use]
     pub fn keep(self) -> PathBuf {
         let path = self.core.path.clone();
         self.core.ownership.set_borrowed();
@@ -376,6 +438,11 @@ impl TempDir {
     /// ## Arguments
     ///
     /// * `target` - The destination path to move the directory to.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`PersistError`] if the rename fails. The temporary directory then stays at
+    /// [`PersistError::path`].
     pub async fn persist<P: AsRef<Path>>(self, target: P) -> Result<PathBuf, PersistError> {
         let target = target.as_ref().to_path_buf();
         match tokio::fs::rename(&self.core.path, &target).await {
@@ -464,6 +531,11 @@ impl TempDir {
     /// # Ok::<(), Error>(())
     /// # });
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error of the removal if the system cannot delete the directory. The
+    /// directory then stays in place.
     pub fn close(self) -> std::io::Result<()> {
         let TempDir { core } = self;
 
@@ -505,7 +577,7 @@ impl TempDir {
         // Affixes are name fragments, not paths: a separator would let the
         // composed name escape `root` (`../` traversal, or an absolute prefix
         // replacing it via `Path::join`).
-        if !crate::affix_is_safe(prefix) || !crate::affix_is_safe(suffix) {
+        if !crate::affixes_are_safe(prefix, suffix) {
             return Err(Error::InvalidAffix);
         }
         let mut last_err = None;
@@ -524,6 +596,8 @@ impl TempDir {
         Err(last_err.unwrap_or(Error::InvalidDirectory))
     }
 
+    /// Creates the directory at `path` if `mode` asks for it, and wraps it with
+    /// the given `ownership`.
     async fn new_internal<P: Borrow<Path>>(
         path: P,
         ownership: Ownership,
@@ -546,7 +620,6 @@ impl TempDir {
     }
 
     /// Gets the default temporary file directory.
-    #[inline(always)]
     fn default_dir() -> PathBuf {
         std::env::temp_dir()
     }
@@ -581,7 +654,7 @@ impl Debug for TempDir {
     }
 }
 
-/// Allows implicit treatment of TempDir as a Path.
+/// Allows implicit treatment of `TempDir` as a Path.
 impl Deref for TempDir {
     type Target = Path;
 

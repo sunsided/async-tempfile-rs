@@ -1,0 +1,4 @@
+# Stricter than clippy defaults (100 / 25) to push toward helper extraction.
+# Never raise to silence a finding.
+too-many-lines-threshold = 60
+cognitive-complexity-threshold = 15

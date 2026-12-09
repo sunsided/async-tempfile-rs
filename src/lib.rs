@@ -34,9 +34,16 @@
 
 mod builder;
 mod errors;
+#[cfg(test)]
+mod properties;
 mod random_name;
 mod tempdir;
 mod tempfile;
+
+/// Doctests for the code examples in `README.md`. This module is not part of the API.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+mod readme_doctests {}
 
 pub use builder::{TempDirBuilder, TempFileBuilder};
 pub use errors::{Error, PersistError};
@@ -49,18 +56,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// Returns whether `path` is a directory, using async I/O so the calling task
 /// does not block a runtime worker thread on the `stat` syscall.
 pub(crate) async fn path_is_dir(path: &Path) -> bool {
-    tokio::fs::metadata(path)
-        .await
-        .map(|m| m.is_dir())
-        .unwrap_or(false)
+    tokio::fs::metadata(path).await.is_ok_and(|m| m.is_dir())
 }
 
 /// Returns whether `path` is a regular file, using async I/O (see [`path_is_dir`]).
 pub(crate) async fn path_is_file(path: &Path) -> bool {
-    tokio::fs::metadata(path)
-        .await
-        .map(|m| m.is_file())
-        .unwrap_or(false)
+    tokio::fs::metadata(path).await.is_ok_and(|m| m.is_file())
 }
 
 /// Returns `true` if `affix` is safe to splice into a file name.
@@ -75,6 +76,17 @@ pub(crate) async fn path_is_file(path: &Path) -> bool {
 /// `\` on Windows) rather than letting it reach the filesystem.
 pub(crate) fn affix_is_safe(affix: &str) -> bool {
     !affix.chars().any(std::path::is_separator)
+}
+
+/// Returns `true` if `prefix` and `suffix` compose into a single, ordinary path
+/// component around any random core.
+///
+/// The separator check of [`affix_is_safe`] is not sufficient on Windows. A
+/// prefix with a drive (`C:`) contains no separator, but `Path::join` replaces
+/// the target directory when the joined fragment starts with a drive. The
+/// function therefore composes a probe name and applies [`name_is_safe`] to it.
+pub(crate) fn affixes_are_safe(prefix: &str, suffix: &str) -> bool {
+    affix_is_safe(prefix) && affix_is_safe(suffix) && name_is_safe(&format!("{prefix}x{suffix}"))
 }
 
 /// Returns `true` if `name` is a single, ordinary path component.

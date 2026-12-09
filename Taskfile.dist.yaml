@@ -1,10 +1,23 @@
 # Taskfile for async-tempfile (https://taskfile.dev)
-# Mirrors the GitHub `rust.yml` CI jobs so `task ci` ≈ the pipeline locally.
+# Keep `ci` in sync with .github/workflows/ci.yml: same checks, same flags.
 version: '3'
 
+includes:
+  fuzz:
+    taskfile: fuzz/Taskfile.dist.yaml
+    dir: fuzz
+    optional: true
+
 vars:
-  CARGO_PRECOND: command -v cargo
-  CARGO_MSG: "cargo not found — install Rust from https://rustup.rs/"
+  # Prefer cargo-nextest when installed; fall back to cargo test.
+  NEXTEST:
+    sh: cargo nextest --version >/dev/null 2>&1 && echo yes || echo no
+  # Branching model checked by lint:branch: github (main + feature/) or gitflow.
+  BRANCH_FLOW: github
+
+env:
+  # Newer nextest fails when a crate has no tests; warn instead (ignored by older versions).
+  NEXTEST_NO_TESTS: warn
 
 tasks:
   default:
@@ -13,156 +26,203 @@ tasks:
       - task --list --sort=none
     silent: true
 
-  fmt:
-    desc: Format all Rust sources
-    aliases: [format]
-    preconditions:
-      - sh: '{{.CARGO_PRECOND}}'
-        msg: '{{.CARGO_MSG}}'
-    cmds:
-      - cargo fmt --all
-
-  fmt:check:
-    desc: Check formatting without modifying files
-    preconditions:
-      - sh: '{{.CARGO_PRECOND}}'
-        msg: '{{.CARGO_MSG}}'
-    cmds:
-      - cargo fmt --all -- --check
-
-  lint:
-    desc: Run clippy with all features (warnings as errors)
-    aliases: [lint:check]
-    preconditions:
-      - sh: '{{.CARGO_PRECOND}}'
-        msg: '{{.CARGO_MSG}}'
-    cmds:
-      - cargo clippy --all-targets --all-features -- -D warnings
-
-  lint:fix:
-    desc: Auto-fix clippy lints, then format
-    aliases: [fix]
-    preconditions:
-      - sh: '{{.CARGO_PRECOND}}'
-        msg: '{{.CARGO_MSG}}'
-    cmds:
-      - cargo clippy --all-targets --all-features --fix --allow-dirty --allow-staged
-      - task: fmt
-
-  check:
-    desc: All static checks (format check, clippy, type-check)
-    cmds:
-      - task: fmt:check
-      - task: lint
-      - cargo check --all-targets --all-features
-
   build:
-    desc: Build the crate (default features)
-    preconditions:
-      - sh: '{{.CARGO_PRECOND}}'
-        msg: '{{.CARGO_MSG}}'
+    desc: Build all targets with all features, then the fuzz targets
+    aliases: [build:allfeatures]
     cmds:
-      - cargo build --all-targets
-
-  build:allfeatures:
-    desc: Build with all features
-    cmds:
-      - cargo build --all-targets --all-features
+      - cargo build --workspace --all-targets --all-features {{.CLI_ARGS}}
+      - task: fuzz:build
 
   build:nofeatures:
     desc: Build with no default features
     cmds:
       - cargo build --all-targets --no-default-features
 
-  test:
-    desc: Run the test suite with all features
-    preconditions:
-      - sh: '{{.CARGO_PRECOND}}'
-        msg: '{{.CARGO_MSG}}'
+  check:
+    desc: All static checks (format check, lint, type-check)
     cmds:
-      - cargo test --all-features {{.CLI_ARGS}}
+      - task: fmt:check
+      - task: lint
+      - cargo check --all-targets --all-features
+
+  test:
+    desc: Run tests with all features (nextest if installed, cargo test otherwise), then doctests
+    cmds:
+      - cmd: cargo nextest run --workspace --all-features {{.CLI_ARGS}}
+        if: '[ "{{.NEXTEST}}" = "yes" ]'
+      - cmd: cargo test --workspace --all-targets --all-features {{.CLI_ARGS}}
+        if: '[ "{{.NEXTEST}}" = "no" ]'
+      - task: test:doc
 
   test:nofeatures:
-    desc: Run the test suite with no default features
+    desc: Run tests with no default features (the `uuid` feature gates API)
     cmds:
-      - cargo test --no-default-features {{.CLI_ARGS}}
+      - cmd: cargo nextest run --workspace --no-default-features {{.CLI_ARGS}}
+        if: '[ "{{.NEXTEST}}" = "yes" ]'
+      - cmd: cargo test --workspace --all-targets --no-default-features {{.CLI_ARGS}}
+        if: '[ "{{.NEXTEST}}" = "no" ]'
 
   test:doc:
-    desc: Run doctests with all features
+    desc: Run doctests with all features (nextest does not run them)
+    aliases: [test:docs]
     cmds:
-      - cargo test --doc --all-features
+      - cargo test --workspace --all-features --doc
 
-  test:loom:
-    desc: Run the loom concurrency model-checker (nightly tier)
-    preconditions:
-      - sh: '{{.CARGO_PRECOND}}'
-        msg: '{{.CARGO_MSG}}'
+  test:prop:
+    desc: Run property tests with a high case count (PROPTEST_CASES, default 10000)
     env:
-      RUSTFLAGS: --cfg loom
+      PROPTEST_CASES: '{{.PROPTEST_CASES | default "10000"}}'
     cmds:
-      - cargo test --test loom_ownership
+      # A nested `task` process inherits env; `task: test` would not.
+      - task test
 
-  cov:
-    desc: Generate code coverage via cargo-llvm-cov + nextest (mirrors CI)
-    preconditions:
-      - sh: command -v cargo-llvm-cov
-        msg: "cargo-llvm-cov not found — cargo install cargo-llvm-cov"
-      - sh: command -v cargo-nextest
-        msg: "cargo-nextest not found — cargo install cargo-nextest"
+  fmt:
+    desc: Format all Rust sources
+    aliases: [format]
     cmds:
-      - cargo llvm-cov nextest --all-features --lcov --output-path lcov.info
+      - cargo fmt --all
+      - task: fuzz:fmt
+
+  fmt:check:
+    desc: Check formatting without modifying files
+    cmds:
+      - cargo fmt --all --check
+
+  lint:
+    desc: Run all linters
+    aliases: [lint:check]
+    cmds:
+      - task: lint:clippy
+      - task: lint:separators
+      - task: lint:readme
+      - task: lint:typos
+      - task: lint:actions
+
+  lint:clippy:
+    desc: Clippy (pedantic, warnings as errors)
+    cmds:
+      - cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+  lint:fix:
+    desc: Auto-fix clippy findings and typos, then format (review the diff)
+    aliases: [fix]
+    cmds:
+      - cargo clippy --workspace --all-targets --all-features --fix --allow-dirty --allow-staged
+      - typos --write-changes
+      - task: fmt
+
+  lint:separators:
+    desc: Fail on `// ----` style separator comments (split the file into modules instead)
+    cmds:
+      - "! grep -rnE --include='*.rs' --exclude-dir=target --exclude-dir=.git '^[[:space:]]*//+[[:space:]]*[-=*#~_/]{4,}' ."
+
+  lint:readme:
+    desc: Fail on relative links or images in README files (crates.io needs absolute URLs)
+    cmds:
+      # `if` instead of `! a | b`: Task's shell does not negate pipelines like bash does.
+      - |
+        if grep -rnoE --include='README.md' --exclude-dir=target --exclude-dir=.git '(\]\(|src=")[^)"]*' . \
+          | grep -vE ':(\]\(|src=")(https?://|#|mailto:)'; then
+          echo "use absolute URLs for these links"
+          exit 1
+        fi
+
+  lint:typos:
+    desc: Spell-check code and docs
+    aliases: [spell]
+    preconditions:
+      - sh: command -v typos
+        msg: "typos not found - cargo install --locked typos-cli"
+    cmds:
+      - typos
+
+  lint:branch:
+    desc: Check the branch name against the branching model (BRANCH=..., default current)
+    cmds:
+      - sh scripts/check-branch.sh "{{.BRANCH}}" "{{.BRANCH_FLOW}}"
+
+  lint:actions:
+    desc: Lint GitHub Actions workflows (actionlint + zizmor)
+    preconditions:
+      - sh: command -v uvx
+        msg: "uvx not found - https://docs.astral.sh/uv/getting-started/installation/"
+    cmds:
+      # Run through uvx, not a local install: the snap build cannot read repos outside $HOME.
+      - uvx --from actionlint-py actionlint
+      - uvx zizmor .github/
 
   doc:
-    desc: Build rustdoc with all features
+    desc: Build docs including private items, warnings as errors
+    aliases: [docs]
+    env:
+      RUSTDOCFLAGS: -D warnings
     cmds:
-      - cargo doc --all-features --no-deps
+      - cargo doc --workspace --all-features --no-deps --document-private-items {{.CLI_ARGS}}
 
   doc:open:
     desc: Build and open rustdoc in the browser
     cmds:
-      - cargo doc --all-features --no-deps --open
+      - task doc -- --open
 
-  spell:
-    desc: Check spelling with codespell (mirrors CI)
+  deny:
+    desc: Check advisories, licenses, bans and sources
     preconditions:
-      - sh: command -v codespell
-        msg: "codespell not found — pip install codespell"
+      - sh: cargo deny --version
+        msg: "cargo-deny not found - cargo install --locked cargo-deny"
     cmds:
-      - codespell
+      - cargo deny --all-features check
 
-  fuzz:
-    desc: Run a fuzz target (nightly + cargo-fuzz; requires a fuzz/ crate)
+  msrv:
+    desc: Check the crate on its declared rust-version
     preconditions:
-      - sh: command -v cargo-fuzz
-        msg: "cargo-fuzz not found — cargo install cargo-fuzz"
-      - sh: rustup toolchain list | grep -q nightly
-        msg: "Rust nightly toolchain required — rustup toolchain install nightly"
+      - sh: cargo hack --version
+        msg: "cargo-hack not found - cargo install --locked cargo-hack"
     cmds:
-      - cargo +nightly fuzz run {{.CLI_ARGS}}
+      - cargo hack check --rust-version --workspace --all-targets --ignore-private
 
-  fuzz:list:
-    desc: List available fuzz targets
+  semver:
+    desc: Check the published crate for semver violations
     preconditions:
-      - sh: command -v cargo-fuzz
-        msg: "cargo-fuzz not found — cargo install cargo-fuzz"
+      - sh: cargo semver-checks --version
+        msg: "cargo-semver-checks not found - cargo install --locked cargo-semver-checks"
     cmds:
-      - cargo +nightly fuzz list
+      - cargo semver-checks --workspace
+
+  coverage:
+    desc: Coverage report (lcov.info, gitignored; HTML with -- --html)
+    aliases: [cov]
+    preconditions:
+      - sh: cargo llvm-cov --version
+        msg: "cargo-llvm-cov not found - cargo install --locked cargo-llvm-cov"
+    cmds:
+      - cmd: cargo llvm-cov nextest --workspace --all-features --lcov --output-path lcov.info {{.CLI_ARGS}}
+        if: '[ "{{.NEXTEST}}" = "yes" ]'
+      - cmd: cargo llvm-cov --workspace --all-features --lcov --output-path lcov.info {{.CLI_ARGS}}
+        if: '[ "{{.NEXTEST}}" = "no" ]'
+
+  bench:
+    desc: "Run benchmarks (criterion flags after --: task bench -- --quick)"
+    cmds:
+      # --bench '*': only [[bench]] targets (--benches would include lib harnesses that reject criterion flags).
+      - cargo bench --workspace --bench '*' -- {{.CLI_ARGS}}
 
   ci:
-    desc: Run the full CI sequence locally (format, lint, build, tests, docs)
+    desc: Run the CI checks locally (mirrors .github/workflows/ci.yml)
     cmds:
+      - task: lint:branch
       - task: fmt:check
       - task: lint
-      - task: build:nofeatures
-      - task: build:allfeatures
+      - task: doc
       - task: test
       - task: test:nofeatures
-      - task: test:doc
-      - task: doc
+      - task: deny
+      - task: msrv
+      - task: fuzz:build
+      - task: fuzz:lint
 
   clean:
-    desc: Remove cargo build artifacts
-    status:
-      - test ! -d target
+    desc: Remove build output, including fuzz builds (keeps fuzz corpora and crash artifacts)
     cmds:
       - cargo clean
+      - task: fuzz:clean
+      - rm -f lcov.info

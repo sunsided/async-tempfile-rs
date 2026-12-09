@@ -2,9 +2,10 @@
 
 [![Crates.io](https://img.shields.io/crates/v/async-tempfile)](https://crates.io/crates/async-tempfile)
 [![Crates.io](https://img.shields.io/crates/l/async-tempfile)](https://crates.io/crates/async-tempfile)
-[![Build](https://img.shields.io/github/actions/workflow/status/sunsided/async-tempfile-rs/rust.yml?branch=main)](https://github.com/sunsided/async-tempfile-rs/actions/workflows/rust.yml)
+[![CI](https://github.com/sunsided/async-tempfile-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/sunsided/async-tempfile-rs/actions/workflows/ci.yml)
 [![docs.rs](https://img.shields.io/docsrs/async-tempfile)](https://docs.rs/async-tempfile/)
 [![codecov](https://codecov.io/gh/sunsided/async-tempfile-rs/graph/badge.svg?token=LSY85I6M8Y)](https://codecov.io/gh/sunsided/async-tempfile-rs)
+[![MSRV](https://img.shields.io/crates/msrv/async-tempfile)](https://crates.io/crates/async-tempfile)
 [![unsafe forbidden](https://img.shields.io/badge/unsafe-forbidden-success.svg)](https://github.com/rust-secure-code/safety-dance/)
 
 Provides the `TempFile` struct, an asynchronous wrapper based on `tokio::fs`
@@ -58,3 +59,25 @@ async fn main() {
     //   file.close().unwrap();
 }
 ```
+
+## Features
+
+| Feature | Default | Effect |
+|---|---|---|
+| `uuid` | no | Uses UUIDv4 names from the [`uuid`](https://crates.io/crates/uuid) crate and adds the `new_with_uuid*` constructors. |
+
+## MSRV
+
+The minimum supported Rust version is 1.85. A minor release can raise it.
+
+## License
+
+Licensed under the [MIT license](https://github.com/sunsided/async-tempfile-rs/blob/main/LICENSE).
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for
+inclusion in this work by you shall be licensed as above, without any additional terms or
+conditions.
+
+## Contributing
+
+See [CONTRIBUTING.md](https://github.com/sunsided/async-tempfile-rs/blob/main/CONTRIBUTING.md).

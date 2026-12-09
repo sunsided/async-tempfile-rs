@@ -133,7 +133,7 @@ async fn ordinary_affixes_still_work_and_stay_contained() {
         .to_string_lossy()
         .into_owned();
     assert!(name.starts_with("ok_"), "name was {name}");
-    assert!(name.ends_with(".log"), "name was {name}");
+    assert!(name.strip_suffix(".log").is_some(), "name was {name}");
 
     // The file lives directly inside the requested directory.
     assert_eq!(file.file_path().parent().unwrap(), dir.dir_path());

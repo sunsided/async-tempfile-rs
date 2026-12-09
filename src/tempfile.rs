@@ -1,3 +1,5 @@
+//! The [`TempFile`] type and the core that deletes its file.
+
 use std::borrow::{Borrow, BorrowMut};
 use std::fmt::{Debug, Formatter};
 use std::io::{ErrorKind, IoSlice, SeekFrom};
@@ -14,6 +16,7 @@ use crate::{AtomicOwnership, Error, MAX_NAME_ATTEMPTS, Ownership, PersistError};
 #[cfg(feature = "uuid")]
 use uuid::Uuid;
 
+/// Default prefix of a generated file name.
 pub(crate) const FILE_PREFIX: &str = "atmp_";
 
 /// How the underlying file should be opened or created.
@@ -79,6 +82,12 @@ impl TempFile {
     /// # Ok::<(), Error>(())
     /// # });
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidDirectory`] if the target directory does not exist or is not a
+    /// directory.
+    /// Returns [`Error::Io`] if the system cannot create the file.
     pub async fn new() -> Result<Self, Error> {
         Self::new_in(Self::default_dir()).await
     }
@@ -112,6 +121,14 @@ impl TempFile {
     /// # Ok::<(), Error>(())
     /// # });
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidDirectory`] if the target directory does not exist or is not a
+    /// directory.
+    /// Returns [`Error::InvalidFile`] if `name` is not a single file name.
+    /// Returns [`Error::Io`] with [`ErrorKind::AlreadyExists`] if the name is already in use, or
+    /// with a different kind if the system cannot create the entry.
     pub async fn new_with_name<N: AsRef<str>>(name: N) -> Result<Self, Error> {
         Self::new_with_name_in(name, Self::default_dir()).await
     }
@@ -144,6 +161,13 @@ impl TempFile {
     /// # Ok::<(), Error>(())
     /// # });
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidDirectory`] if the target directory does not exist or is not a
+    /// directory.
+    /// Returns [`Error::Io`] with [`ErrorKind::AlreadyExists`] if the name is already in use, or
+    /// with a different kind if the system cannot create the entry.
     #[cfg_attr(docsrs, doc(cfg(feature = "uuid")))]
     #[cfg(feature = "uuid")]
     pub async fn new_with_uuid(uuid: Uuid) -> Result<Self, Error> {
@@ -158,7 +182,7 @@ impl TempFile {
     ///
     /// ## Crate Features
     ///
-    /// * `uuid` - When the `uuid` crate feature is enabled, a random UUIDv4 is used to
+    /// * `uuid` - When the `uuid` crate feature is enabled, a random `UUIDv4` is used to
     ///   generate the temporary file name.
     ///
     /// ## Arguments
@@ -185,6 +209,13 @@ impl TempFile {
     /// assert!(fs::metadata(file_path).await.is_err());
     /// # Ok::<(), Error>(())
     /// # });
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidDirectory`] if the target directory does not exist or is not a
+    /// directory.
+    /// Returns [`Error::Io`] if the system cannot create the file.
     pub async fn new_in<P: Borrow<Path>>(dir: P) -> Result<Self, Error> {
         Self::create_with_affixes(dir.borrow(), FILE_PREFIX, "").await
     }
@@ -225,6 +256,14 @@ impl TempFile {
     /// # Ok::<(), Error>(())
     /// # });
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidDirectory`] if the target directory does not exist or is not a
+    /// directory.
+    /// Returns [`Error::InvalidFile`] if `name` is not a single file name.
+    /// Returns [`Error::Io`] with [`ErrorKind::AlreadyExists`] if the name is already in use, or
+    /// with a different kind if the system cannot create the entry.
     pub async fn new_with_name_in<N: AsRef<str>, P: Borrow<Path>>(
         name: N,
         dir: P,
@@ -270,6 +309,13 @@ impl TempFile {
     /// # Ok::<(), Error>(())
     /// # });
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidDirectory`] if the target directory does not exist or is not a
+    /// directory.
+    /// Returns [`Error::Io`] with [`ErrorKind::AlreadyExists`] if the name is already in use, or
+    /// with a different kind if the system cannot create the entry.
     #[cfg_attr(docsrs, doc(cfg(feature = "uuid")))]
     #[cfg(feature = "uuid")]
     pub async fn new_with_uuid_in<P: Borrow<Path>>(uuid: Uuid, dir: P) -> Result<Self, Error> {
@@ -289,6 +335,11 @@ impl TempFile {
     ///
     /// * `path` - The path of the file to wrap.
     /// * `ownership` - The ownership of the file.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidFile`] if `path` is not an existing file.
+    /// Returns [`Error::Io`] if the system cannot open the file to read and write.
     pub async fn from_existing<P: Borrow<Path>>(
         path: P,
         ownership: Ownership,
@@ -319,6 +370,7 @@ impl TempFile {
     /// # Ok::<(), Error>(())
     /// # });
     /// ```
+    #[must_use]
     pub fn builder() -> crate::TempFileBuilder {
         crate::TempFileBuilder::new()
     }
@@ -328,7 +380,11 @@ impl TempFile {
         &self.core.path
     }
 
-    /// Opens a new TempFile instance in read-write mode.
+    /// Opens a new `TempFile` instance in read-write mode.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Io`] if the system cannot open the file to read and write.
     pub async fn open_rw(&self) -> Result<TempFile, Error> {
         let file = OpenOptions::new()
             .read(true)
@@ -341,7 +397,11 @@ impl TempFile {
         })
     }
 
-    /// Opens a new TempFile instance in read-only mode.
+    /// Opens a new `TempFile` instance in read-only mode.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Io`] if the system cannot open the file to read.
     pub async fn open_ro(&self) -> Result<TempFile, Error> {
         let file = OpenOptions::new()
             .read(true)
@@ -354,9 +414,13 @@ impl TempFile {
         })
     }
 
-    /// Creates a new TempFile instance that shares the same underlying
-    /// file handle as the existing TempFile instance.
-    /// Reads, writes, and seeks will affect both TempFile instances simultaneously.
+    /// Creates a new `TempFile` instance that shares the same underlying
+    /// file handle as the existing `TempFile` instance.
+    /// Reads, writes, and seeks will affect both `TempFile` instances simultaneously.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Io`] if the system cannot duplicate the file handle.
     pub async fn try_clone(&self) -> Result<TempFile, Error> {
         Ok(TempFile {
             file: self.file.try_clone().await?,
@@ -439,6 +503,11 @@ impl TempFile {
     /// # Ok::<(), Error>(())
     /// # });
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`PersistError`] if the rename fails. The temporary file then stays at
+    /// [`PersistError::path`].
     pub async fn persist<P: AsRef<Path>>(self, target: P) -> Result<PathBuf, PersistError> {
         let target = target.as_ref().to_path_buf();
         let TempFile { file, core } = self;
@@ -463,8 +532,8 @@ impl TempFile {
         }
     }
 
-    /// Asynchronously drops the TempFile, ensuring any resources are properly released.
-    /// This is useful for explicitly managing the lifecycle of the TempFile
+    /// Asynchronously drops the `TempFile`, ensuring any resources are properly released.
+    /// This is useful for explicitly managing the lifecycle of the `TempFile`
     /// in an asynchronous context.
     ///
     /// When this is the last reference to an owned file, the file is removed via
@@ -543,6 +612,11 @@ impl TempFile {
     /// # Ok::<(), Error>(())
     /// # });
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error of the removal if the system cannot delete the file. The file
+    /// then stays in place.
     pub fn close(self) -> std::io::Result<()> {
         let TempFile { file, core } = self;
         // Close the local read-write handle before attempting deletion (matters
@@ -587,7 +661,7 @@ impl TempFile {
         // Affixes are filename fragments, not paths: a separator would let the
         // composed name escape `dir` (`../` traversal, or an absolute prefix
         // replacing it via `Path::join`).
-        if !crate::affix_is_safe(prefix) || !crate::affix_is_safe(suffix) {
+        if !crate::affixes_are_safe(prefix, suffix) {
             return Err(Error::InvalidAffix);
         }
         let mut last_err = None;
@@ -605,6 +679,8 @@ impl TempFile {
         Err(last_err.unwrap_or(Error::InvalidFile))
     }
 
+    /// Opens or creates the file at `path` as `mode` states, and wraps it with
+    /// the given `ownership`.
     async fn new_internal<P: Borrow<Path>>(
         path: P,
         ownership: Ownership,
@@ -635,7 +711,6 @@ impl TempFile {
     }
 
     /// Gets the default temporary file directory.
-    #[inline(always)]
     fn default_dir() -> PathBuf {
         std::env::temp_dir()
     }
@@ -674,7 +749,7 @@ impl Debug for TempFile {
     }
 }
 
-/// Allows implicit treatment of TempFile as a File.
+/// Allows implicit treatment of `TempFile` as a File.
 impl Deref for TempFile {
     type Target = File;
 
@@ -683,7 +758,7 @@ impl Deref for TempFile {
     }
 }
 
-/// Allows implicit treatment of TempFile as a mutable File.
+/// Allows implicit treatment of `TempFile` as a mutable File.
 impl DerefMut for TempFile {
     fn deref_mut(&mut self) -> &mut File {
         &mut self.file
@@ -708,7 +783,7 @@ impl AsRef<File> for TempFile {
     }
 }
 
-/// Forwarding AsyncWrite to the embedded File
+/// Forwarding `AsyncWrite` to the embedded File
 impl AsyncWrite for TempFile {
     fn poll_write(
         mut self: Pin<&mut Self>,
@@ -741,7 +816,7 @@ impl AsyncWrite for TempFile {
     }
 }
 
-/// Forwarding AsyncRead to the embedded File
+/// Forwarding `AsyncRead` to the embedded File
 impl AsyncRead for TempFile {
     fn poll_read(
         mut self: Pin<&mut Self>,
@@ -752,7 +827,7 @@ impl AsyncRead for TempFile {
     }
 }
 
-/// Forwarding AsyncSeek to the embedded File
+/// Forwarding `AsyncSeek` to the embedded File
 impl AsyncSeek for TempFile {
     fn start_seek(mut self: Pin<&mut Self>, position: SeekFrom) -> std::io::Result<()> {
         Pin::new(&mut self.file).start_seek(position)
