@@ -3,15 +3,7 @@
 All notable changes to this project will be documented in this file.
 This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
-
-### Fixed
-
-- `TempFile::new_with_name*` and `TempDir::new_with_name*` now reject names that
-  are not a single path component (empty, `.`, `..`, absolute, or containing a
-  path separator) with `Error::InvalidFile` / `Error::InvalidDirectory`.
-  Previously such a name could resolve to the target directory itself or to a
-  path outside it, which was then deleted on drop.
+## [0.9.0](https://github.com/sunsided/async-tempfile-rs/compare/v0.8.0...v0.9.0) - 2026-12-09
 
 ### Added
 
@@ -25,6 +17,8 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `TokioTempFile` and `AsyncFsTempFile`: the same type with a fixed backend and
   with `Deref` to the file of that backend. `TempFileBuilder::create_on` and
   `into_tokio`, `into_async_fs`, `into_dynamic` convert between them.
+- `as_tokio_file_mut` and `as_async_fs_file_mut`.
+- Runnable examples for tokio and for `async-fs` in `examples/`.
 
 ### Changed
 
@@ -36,15 +30,30 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the import to `use async_tempfile::TokioTempFile as TempFile;`.
 - **Breaking:** `TempFile` is now a type alias of `TempFileOn<Dynamic>`.
 - `TempFile::persist` flushes the file before the move.
+- `Drop` of a `TempDir` deletes the directory tree on the dropping thread. The
+  documentation now states this cost; use `drop_async` for large trees.
 - **Breaking:** the named constructors (`new_with_name*`, `new_with_uuid*`) now
   create exclusively and return an `AlreadyExists` I/O error if the name is
   taken, instead of opening an existing file (following symlinks) or adopting an
   existing directory and deleting it on drop. `TempDir::new_with_name*` no
   longer creates missing parent directories.
 
+### Fixed
+
+- `TempFile::new_with_name*` and `TempDir::new_with_name*` now reject names that
+  are not a single path component (empty, `.`, `..`, absolute, or containing a
+  path separator) with `Error::InvalidFile` / `Error::InvalidDirectory`.
+  Previously such a name could resolve to the target directory itself or to a
+  path outside it, which was then deleted on drop.
+
 ### Internal
 
-- CI now fails on clippy warnings and checks the declared MSRV (1.85).
+- CI now fails on clippy warnings, runs clippy on every feature combination,
+  runs the tests with all, default, no and only `async-fs` features, and checks
+  the declared MSRV (1.85).
+- Added cargo-deny, typos, REUSE metadata, a fuzz target and property tests for
+  name validation, and release automation with release-plz and crates.io
+  trusted publishing.
 
 ## [0.8.0] - 2026-06-03
 
