@@ -10,13 +10,20 @@ use crate::backend::{Backend, Dynamic};
 use std::marker::PhantomData;
 
 impl<B: Backend> TempFileOn<B> {
-    /// Changes the marker type. The caller makes sure that the file fits `T`.
-    fn rebrand<T: Backend>(self) -> TempFileOn<T> {
-        TempFileOn {
+    /// Changes the marker type to `T` if the file fits that backend.
+    ///
+    /// This is the only function that changes a marker. A branded value
+    /// can therefore not hold the file of a different backend.
+    fn try_rebrand<T: Backend>(self) -> Result<TempFileOn<T>, Self> {
+        if !self.file.fits(T::CHOICE) {
+            return Err(self);
+        }
+
+        Ok(TempFileOn {
             file: self.file,
             path: self.path,
             backend: PhantomData,
-        }
+        })
     }
 
     /// Removes the backend from the type. The file keeps its backend.
@@ -25,7 +32,10 @@ impl<B: Backend> TempFileOn<B> {
     /// [`TempFile`](crate::TempFile).
     #[must_use]
     pub fn into_dynamic(self) -> TempFileOn<Dynamic> {
-        self.rebrand()
+        match self.try_rebrand() {
+            Ok(file) => file,
+            Err(_) => unreachable!("each file fits the dynamic marker"),
+        }
     }
 }
 
@@ -39,11 +49,7 @@ impl TempFileOn<Dynamic> {
     #[cfg_attr(docsrs, doc(cfg(feature = "tokio")))]
     #[cfg(feature = "tokio")]
     pub fn into_tokio(self) -> Result<crate::TokioTempFile, Self> {
-        if self.as_tokio_file().is_some() {
-            Ok(self.rebrand())
-        } else {
-            Err(self)
-        }
+        self.try_rebrand()
     }
 
     /// Brands the value as an `async-fs` file, which gives `Deref` to the
@@ -55,18 +61,16 @@ impl TempFileOn<Dynamic> {
     #[cfg_attr(docsrs, doc(cfg(feature = "async-fs")))]
     #[cfg(feature = "async-fs")]
     pub fn into_async_fs(self) -> Result<crate::AsyncFsTempFile, Self> {
-        if self.as_async_fs_file().is_some() {
-            Ok(self.rebrand())
-        } else {
-            Err(self)
-        }
+        self.try_rebrand()
     }
 }
 
 /// Implements the access to the file for a branded type.
 ///
-/// A branded value always holds the file of its backend: its constructors
-/// force the backend, and the conversions check it.
+/// A branded value always holds the file of its backend. Its constructors
+/// open the file with the rule of the marker, and `try_rebrand`, the only
+/// function that changes a marker, checks the file. The fallback arm of the
+/// two functions below is thus not reachable.
 macro_rules! file_access {
     ($feature:literal, $marker:ty, $file:ty, $variant:path) => {
         #[cfg(feature = $feature)]

@@ -121,11 +121,10 @@ use async_tempfile::TokioTempFile;
 
 #[tokio::main]
 async fn main() {
-    let file = TokioTempFile::new().await.unwrap();
+    let mut file = TokioTempFile::new().await.unwrap();
 
     // A method of `tokio::fs::File`, through `Deref`.
-    let permissions = file.metadata().await.unwrap().permissions();
-    file.set_permissions(permissions).await.unwrap();
+    file.set_max_buf_size(64 * 1024);
 }
 ```
 

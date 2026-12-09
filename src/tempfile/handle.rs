@@ -99,6 +99,19 @@ impl FileHandle {
         inner.map(Self::new)
     }
 
+    /// Returns `true` if a file that `choice` opens can be this file.
+    pub(super) fn fits(&self, choice: Choice) -> bool {
+        match (choice, &self.inner) {
+            (Choice::Dynamic, _) => true,
+            #[cfg(feature = "tokio")]
+            (Choice::Tokio, Inner::Tokio(_)) => true,
+            #[cfg(feature = "async-fs")]
+            (Choice::AsyncFs, Inner::AsyncFs(_)) => true,
+            #[cfg(all(feature = "tokio", feature = "async-fs"))]
+            _ => false,
+        }
+    }
+
     /// Makes a second handle that shares the cursor with this one.
     #[cfg_attr(
         not(feature = "tokio"),

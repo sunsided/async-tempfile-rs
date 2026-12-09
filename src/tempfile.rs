@@ -83,11 +83,10 @@ pub type TempFile = TempFileOn<Dynamic>;
 /// ```
 /// # use async_tempfile::{TokioTempFile, Error};
 /// # let _ = tokio_test::block_on(async {
-/// let file = TokioTempFile::new().await?;
+/// let mut file = TokioTempFile::new().await?;
 ///
 /// // A method of `tokio::fs::File`, through `Deref`.
-/// let permissions = file.metadata().await?.permissions();
-/// file.set_permissions(permissions).await?;
+/// file.set_max_buf_size(64 * 1024);
 /// # Ok::<(), Error>(())
 /// # });
 /// ```
