@@ -44,7 +44,7 @@ impl From<std::io::Error> for Error {
     }
 }
 
-/// The error returned by [`crate::TempFile::persist`] and
+/// The error returned by [`crate::TempPath::persist`], `TempFile::persist` and
 /// [`crate::TempDir::persist`] when the move to the target path fails.
 ///
 /// On failure the temporary file or directory is **not** deleted: it is left in

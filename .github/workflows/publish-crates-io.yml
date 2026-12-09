@@ -34,6 +34,7 @@ jobs:
           tool: cargo-nextest
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - run: cargo nextest run --workspace --all-features --locked
+      - run: cargo nextest run --workspace --locked
       - run: cargo nextest run --workspace --no-default-features --locked
       - run: cargo test --workspace --all-features --doc --locked
 

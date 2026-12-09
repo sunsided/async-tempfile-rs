@@ -1,13 +1,16 @@
 //! Builders that configure the name and location of a temporary file or directory.
 
+#[cfg(feature = "tokio")]
+use crate::TempFile;
+use crate::temp_path::FILE_PREFIX;
 use crate::tempdir::DIR_PREFIX;
-use crate::tempfile::FILE_PREFIX;
-use crate::{Error, TempDir, TempFile};
+use crate::{Error, TempDir, TempPath};
 use std::path::PathBuf;
 
-/// A builder for configuring and creating a [`TempFile`].
+/// A builder for configuring and creating a [`TempPath`], or a `TempFile`
+/// with the `tokio` feature.
 ///
-/// Obtain one via [`TempFile::builder`]. The file name is composed as
+/// Obtain one via [`TempPath::builder`] or `TempFile::builder`. The file name is composed as
 /// `{prefix}{random}{suffix}`, where the random core is unpredictable and
 /// collision-resistant, and the file is created with an exclusive
 /// (`O_EXCL`) create so it never clobbers an existing file.
@@ -15,16 +18,16 @@ use std::path::PathBuf;
 /// ## Example
 ///
 /// ```
-/// # use async_tempfile::{TempFile, Error};
+/// # use async_tempfile::{TempPath, Error};
 /// # let _ = tokio_test::block_on(async {
-/// let file = TempFile::builder()
+/// let path = TempPath::builder()
 ///     .prefix("session_")
 ///     .suffix(".tmp")
 ///     .dir(std::env::temp_dir())
-///     .create()
+///     .create_path()
 ///     .await?;
 ///
-/// let name = file.file_path().file_name().unwrap().to_string_lossy().into_owned();
+/// let name = path.file_name().unwrap().to_string_lossy().into_owned();
 /// assert!(name.starts_with("session_"));
 /// assert!(name.ends_with(".tmp"));
 /// # Ok::<(), Error>(())
@@ -82,9 +85,26 @@ impl TempFileBuilder {
     /// Returns [`Error::InvalidAffix`] if the prefix or the suffix contains a path separator or
     /// a drive prefix.
     /// Returns [`Error::Io`] if the system cannot create the file.
+    #[cfg_attr(docsrs, doc(cfg(feature = "tokio")))]
+    #[cfg(feature = "tokio")]
     pub async fn create(self) -> Result<TempFile, Error> {
         let dir = self.dir.unwrap_or_else(std::env::temp_dir);
         TempFile::create_with_affixes(&dir, &self.prefix, &self.suffix).await
+    }
+
+    /// Creates the empty temporary file with the configured options and
+    /// returns the guard of its path. This needs no async runtime.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidDirectory`] if the target directory does not exist or is not a
+    /// directory.
+    /// Returns [`Error::InvalidAffix`] if the prefix or the suffix contains a path separator or
+    /// a drive prefix.
+    /// Returns [`Error::Io`] if the system cannot create the file.
+    pub async fn create_path(self) -> Result<TempPath, Error> {
+        let dir = self.dir.unwrap_or_else(std::env::temp_dir);
+        TempPath::create_with_affixes(&dir, &self.prefix, &self.suffix).await
     }
 }
 

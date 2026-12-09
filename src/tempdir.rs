@@ -366,7 +366,7 @@ impl TempDir {
     /// # Errors
     ///
     /// This function never returns an error. The `Result` keeps the signature equal to
-    /// [`TempFile::try_clone`](crate::TempFile::try_clone).
+    /// `TempFile::try_clone`.
     #[expect(
         clippy::unused_async,
         clippy::unused_async_trait_impl,
@@ -425,7 +425,7 @@ impl TempDir {
     /// Persists the temporary directory by moving it to `target`, returning the
     /// new path. The directory will no longer be deleted automatically.
     ///
-    /// The move is performed with [`tokio::fs::rename`] and therefore must stay
+    /// The move is performed with a rename and therefore must stay
     /// on the same filesystem (a cross-device move returns an error). Like any
     /// rename, it may silently replace an existing *empty* directory at
     /// `target`.
@@ -463,7 +463,7 @@ impl TempDir {
     }
 
     /// Asynchronously drops the [`TempDir`] instance, removing the directory via
-    /// [`tokio::fs::remove_dir_all`] without blocking the runtime when this is
+    /// async I/O without blocking the runtime when this is
     /// the last reference to an owned directory.
     ///
     /// The synchronous `Drop` remains armed as a backstop, so a cancelled or
@@ -684,6 +684,7 @@ impl AsRef<Path> for TempDir {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "tokio")]
     use crate::TempFile;
 
     #[tokio::test]
@@ -702,7 +703,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(all(feature = "tokio", not(target_os = "windows")))]
     async fn test_files_in_dir() -> Result<(), Error> {
         let dir = TempDir::new().await?;
         let file = TempFile::new_in(&dir).await?;

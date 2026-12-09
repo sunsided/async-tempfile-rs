@@ -54,8 +54,16 @@ tasks:
         if: '[ "{{.NEXTEST}}" = "no" ]'
       - task: test:doc
 
+  test:default:
+    desc: Run tests with the default features (tokio without uuid)
+    cmds:
+      - cmd: cargo nextest run --workspace {{.CLI_ARGS}}
+        if: '[ "{{.NEXTEST}}" = "yes" ]'
+      - cmd: cargo test --workspace --all-targets {{.CLI_ARGS}}
+        if: '[ "{{.NEXTEST}}" = "no" ]'
+
   test:nofeatures:
-    desc: Run tests with no default features (the `uuid` feature gates API)
+    desc: Run tests with no features (no tokio, no runtime in the library)
     cmds:
       - cmd: cargo nextest run --workspace --no-default-features {{.CLI_ARGS}}
         if: '[ "{{.NEXTEST}}" = "yes" ]'
@@ -99,9 +107,13 @@ tasks:
       - task: lint:actions
 
   lint:clippy:
-    desc: Clippy (pedantic, warnings as errors)
+    desc: Clippy on every feature combination (pedantic, warnings as errors)
+    preconditions:
+      - sh: cargo hack --version
+        msg: "cargo-hack not found - cargo install --locked cargo-hack"
     cmds:
-      - cargo clippy --workspace --all-targets --all-features -- -D warnings
+      # Most code is behind a feature, so one feature set does not see all of it.
+      - cargo hack --feature-powerset clippy --workspace --all-targets -- -D warnings
 
   lint:fix:
     desc: Auto-fix clippy findings and typos, then format (review the diff)
@@ -158,6 +170,8 @@ tasks:
       RUSTDOCFLAGS: -D warnings
     cmds:
       - cargo doc --workspace --all-features --no-deps --document-private-items {{.CLI_ARGS}}
+      # The docs must also build when the tokio-only items do not exist.
+      - cargo doc --workspace --no-default-features --no-deps --document-private-items
 
   doc:open:
     desc: Build and open rustdoc in the browser
@@ -214,6 +228,7 @@ tasks:
       - task: lint
       - task: doc
       - task: test
+      - task: test:default
       - task: test:nofeatures
       - task: deny
       - task: msrv
