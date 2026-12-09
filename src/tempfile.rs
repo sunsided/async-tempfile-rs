@@ -487,6 +487,19 @@ impl<B: Backend> TempFileOn<B> {
         }
     }
 
+    /// Returns the tokio file as a mutable reference, or `None` if the file
+    /// uses the `async-fs` backend. See [`as_tokio_file`](Self::as_tokio_file).
+    #[cfg_attr(docsrs, doc(cfg(feature = "tokio")))]
+    #[cfg(feature = "tokio")]
+    #[must_use]
+    pub fn as_tokio_file_mut(&mut self) -> Option<&mut tokio::fs::File> {
+        match &mut self.file.inner {
+            handle::Inner::Tokio(file) => Some(&mut **file),
+            #[cfg(feature = "async-fs")]
+            handle::Inner::AsyncFs(_) => None,
+        }
+    }
+
     /// Returns the `async-fs` file, or `None` if the file uses the tokio backend.
     ///
     /// The file is an `async-fs` file if no tokio runtime was current when the
@@ -497,6 +510,20 @@ impl<B: Backend> TempFileOn<B> {
     pub fn as_async_fs_file(&self) -> Option<&async_fs::File> {
         match &self.file.inner {
             handle::Inner::AsyncFs(file) => Some(&**file),
+            #[cfg(feature = "tokio")]
+            handle::Inner::Tokio(_) => None,
+        }
+    }
+
+    /// Returns the `async-fs` file as a mutable reference, or `None` if the
+    /// file uses the tokio backend. See
+    /// [`as_async_fs_file`](Self::as_async_fs_file).
+    #[cfg_attr(docsrs, doc(cfg(feature = "async-fs")))]
+    #[cfg(feature = "async-fs")]
+    #[must_use]
+    pub fn as_async_fs_file_mut(&mut self) -> Option<&mut async_fs::File> {
+        match &mut self.file.inner {
+            handle::Inner::AsyncFs(file) => Some(&mut **file),
             #[cfg(feature = "tokio")]
             handle::Inner::Tokio(_) => None,
         }

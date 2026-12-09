@@ -87,7 +87,7 @@ async fn tempfile_reopen_and_clone() {
 
 #[tokio::test]
 async fn tempfile_file_methods_accessor_and_debug() {
-    let f = TempFile::new().await.unwrap();
+    let mut f = TempFile::new().await.unwrap();
 
     assert_ne!(format!("{f:?}"), "");
 
@@ -101,6 +101,13 @@ async fn tempfile_file_methods_accessor_and_debug() {
     assert_eq!(raw.metadata().await.unwrap().len(), 8);
     #[cfg(feature = "async-fs")]
     assert!(f.as_async_fs_file().is_none());
+
+    // `set_max_buf_size` needs the mutable reference.
+    f.as_tokio_file_mut()
+        .expect("the backend is tokio")
+        .set_max_buf_size(4096);
+    #[cfg(feature = "async-fs")]
+    assert!(f.as_async_fs_file_mut().is_none());
 }
 
 #[tokio::test]

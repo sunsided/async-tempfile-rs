@@ -19,4 +19,6 @@ mod cross_backend;
 mod drop_safety;
 #[cfg(feature = "async-fs")]
 mod futures_io;
+#[cfg(any(feature = "tokio", feature = "async-fs"))]
+mod in_flight;
 mod temp_path;

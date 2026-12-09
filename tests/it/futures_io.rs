@@ -240,7 +240,13 @@ fn trait_forwarding_reaches_the_file() {
         assert_eq!(raw.metadata().await.unwrap().len(), written as u64);
         #[cfg(feature = "tokio")]
         assert!(file.as_tokio_file().is_none());
-        file.seek(SeekFrom::Start(0)).await.unwrap();
+        #[cfg(feature = "tokio")]
+        assert!(file.as_tokio_file_mut().is_none());
+
+        let raw = file
+            .as_async_fs_file_mut()
+            .expect("the backend is async-fs");
+        raw.seek(SeekFrom::Start(0)).await.unwrap();
 
         let mut first = [0_u8; 1];
         let mut second = [0_u8; 1];
