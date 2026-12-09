@@ -95,13 +95,16 @@ jobs:
         if: steps.check.outputs.published != 'true'
         # release-plz pushes one tag per crate, so dependent crates publish in parallel runs:
         # retry while a workspace dependency's new version is not on the index yet.
+        # The log goes to the runner's temporary directory: a file in the checkout makes the
+        # working tree dirty, and cargo publish refuses a dirty tree.
         run: |
+          log="$RUNNER_TEMP/publish.log"
           for attempt in 1 2 3 4 5 6 7 8 9 10; do
-            if cargo publish -p "$CRATE" --locked 2> publish.log; then
+            if cargo publish -p "$CRATE" --locked 2> "$log"; then
               exit 0
             fi
-            cat publish.log >&2
-            grep -qE 'failed to select a version|no matching package named' publish.log || exit 1
+            cat "$log" >&2
+            grep -qE 'failed to select a version|no matching package named' "$log" || exit 1
             echo "::notice::dependency of $CRATE not on crates.io yet (attempt $attempt); retrying in 60s"
             sleep 60
           done
