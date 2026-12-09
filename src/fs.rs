@@ -21,7 +21,7 @@ use std::path::Path;
 
 /// Returns `true` if the caller runs inside a tokio runtime.
 #[cfg(feature = "tokio")]
-fn in_tokio() -> bool {
+pub(crate) fn in_tokio() -> bool {
     tokio::runtime::Handle::try_current().is_ok()
 }
 

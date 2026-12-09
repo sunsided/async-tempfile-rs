@@ -1,6 +1,6 @@
 //! Builders that configure the name and location of a temporary file or directory.
 
-#[cfg(feature = "tokio")]
+#[cfg(any(feature = "tokio", feature = "async-fs"))]
 use crate::TempFile;
 use crate::temp_path::FILE_PREFIX;
 use crate::tempdir::DIR_PREFIX;
@@ -8,7 +8,7 @@ use crate::{Error, TempDir, TempPath};
 use std::path::PathBuf;
 
 /// A builder for configuring and creating a [`TempPath`], or a `TempFile`
-/// with the `tokio` feature.
+/// with the `tokio` feature or the `async-fs` feature.
 ///
 /// Obtain one via [`TempPath::builder`] or `TempFile::builder`. The file name is composed as
 /// `{prefix}{random}{suffix}`, where the random core is unpredictable and
@@ -85,28 +85,34 @@ impl TempFileBuilder {
     /// Returns [`Error::InvalidAffix`] if the prefix or the suffix contains a path separator or
     /// a drive prefix.
     /// Returns [`Error::Io`] if the system cannot create the file.
-    #[cfg_attr(docsrs, doc(cfg(feature = "tokio")))]
-    #[cfg(feature = "tokio")]
+    #[cfg_attr(docsrs, doc(cfg(any(feature = "tokio", feature = "async-fs"))))]
+    #[cfg(any(feature = "tokio", feature = "async-fs"))]
     pub async fn create(self) -> Result<TempFile, Error> {
-        let dir = self.dir.unwrap_or_else(std::env::temp_dir);
-        TempFile::create_with_affixes(&dir, &self.prefix, &self.suffix).await
+        self.create_on().await
     }
 
-    /// Creates the temporary file with the configured options as an
-    /// [`async_fs::TempFile`](crate::async_fs::TempFile).
+    /// Creates the temporary file with the configured options and with the
+    /// backend `B`, for example as a `TokioTempFile`.
+    ///
+    /// ```
+    /// # #[cfg(feature = "tokio")]
+    /// # let _ = tokio_test::block_on(async {
+    /// # use async_tempfile::{TempFile, TokioTempFile, Error};
+    /// let file: TokioTempFile = TempFile::builder().prefix("log_").create_on().await?;
+    /// # Ok::<(), Error>(())
+    /// # });
+    /// ```
     ///
     /// # Errors
     ///
-    /// Returns [`Error::InvalidDirectory`] if the target directory does not exist or is not a
-    /// directory.
-    /// Returns [`Error::InvalidAffix`] if the prefix or the suffix contains a path separator or
-    /// a drive prefix.
-    /// Returns [`Error::Io`] if the system cannot create the file.
-    #[cfg_attr(docsrs, doc(cfg(feature = "async-fs")))]
-    #[cfg(feature = "async-fs")]
-    pub async fn create_async_fs(self) -> Result<crate::async_fs::TempFile, Error> {
+    /// Returns the same errors as [`TempFileBuilder::create`].
+    #[cfg_attr(docsrs, doc(cfg(any(feature = "tokio", feature = "async-fs"))))]
+    #[cfg(any(feature = "tokio", feature = "async-fs"))]
+    pub async fn create_on<B: crate::backend::Backend>(
+        self,
+    ) -> Result<crate::TempFileOn<B>, Error> {
         let dir = self.dir.unwrap_or_else(std::env::temp_dir);
-        crate::async_fs::TempFile::create_with_affixes(&dir, &self.prefix, &self.suffix).await
+        crate::TempFileOn::create_with_affixes(&dir, &self.prefix, &self.suffix).await
     }
 
     /// Creates the empty temporary file with the configured options and

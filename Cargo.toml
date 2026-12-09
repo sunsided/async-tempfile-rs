@@ -14,11 +14,11 @@ rust-version = "1.85"
 
 [features]
 default = ["tokio"]
-# File I/O through `tokio::fs`, and the `TempFile` type.
+# `TempFile` with the tokio I/O traits, and `tokio::fs` inside a tokio runtime.
 tokio = ["dep:tokio"]
 uuid = ["dep:uuid"]
-# File I/O through the `async-fs` crate for executors based on `futures-io`,
-# such as smol. Adds the `async_fs::TempFile` type.
+# `TempFile` with the `futures-io` traits for smol and other executors, and
+# the `async-fs` crate outside a tokio runtime.
 async-fs = ["dep:async-fs", "dep:futures-io"]
 
 [dependencies]

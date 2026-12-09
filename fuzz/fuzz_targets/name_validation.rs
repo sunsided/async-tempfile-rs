@@ -7,7 +7,7 @@
 
 #![no_main]
 
-use async_tempfile::{TempDir, TempFile, TempPath, async_fs};
+use async_tempfile::{TempDir, TempFile, TempPath};
 use libfuzzer_sys::fuzz_target;
 use std::path::Path;
 use std::sync::OnceLock;
@@ -38,7 +38,7 @@ fn assert_inside(path: &Path, root: &Path) {
     );
 }
 
-/// Gives the text to the constructors of the tokio `TempFile` and of `TempDir`.
+/// Gives the text to the constructors of `TempFile` and of `TempDir`.
 async fn check_tokio(first: &str, second: &str, root: &Path) {
     let file = TempFile::builder()
         .prefix(first)
@@ -69,8 +69,8 @@ async fn check_tokio(first: &str, second: &str, root: &Path) {
     }
 }
 
-/// Gives the text to the constructors of `TempPath` and of `async_fs::TempFile`.
-async fn check_other_backends(first: &str, second: &str, root: &Path) {
+/// Gives the text to the constructor of `TempPath`.
+async fn check_path(first: &str, second: &str, root: &Path) {
     let path = TempPath::builder()
         .prefix(first)
         .suffix(second)
@@ -79,20 +79,6 @@ async fn check_other_backends(first: &str, second: &str, root: &Path) {
         .await;
     if let Ok(path) = path {
         assert_inside(path.path(), root);
-    }
-
-    let file = async_fs::TempFile::builder()
-        .prefix(second)
-        .suffix(first)
-        .dir(root)
-        .create_async_fs()
-        .await;
-    if let Ok(file) = file {
-        assert_inside(file.file_path(), root);
-    }
-
-    if let Ok(file) = async_fs::TempFile::new_with_name_in(second, root).await {
-        assert_inside(file.file_path(), root);
     }
 }
 
@@ -108,7 +94,7 @@ async fn check_names(first: &str, second: &str) {
     let root_path = root.dir_path().as_path();
 
     check_tokio(first, second, root_path).await;
-    check_other_backends(first, second, root_path).await;
+    check_path(first, second, root_path).await;
 }
 
 fuzz_target!(|input: (String, String)| {
