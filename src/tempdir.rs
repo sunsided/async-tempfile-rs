@@ -257,7 +257,7 @@ impl TempDir {
         root_dir: P,
     ) -> Result<Self, Error> {
         let root = root_dir.borrow();
-        if !crate::path_is_dir(root).await {
+        if !crate::fs::is_dir(root).await {
             return Err(Error::InvalidDirectory);
         }
         if !crate::name_is_safe(name.as_ref()) {
@@ -324,7 +324,7 @@ impl TempDir {
     ///
     /// Returns [`Error::InvalidDirectory`] if `path` is not an existing directory.
     pub async fn from_existing(path: PathBuf, ownership: Ownership) -> Result<Self, Error> {
-        if !crate::path_is_dir(&path).await {
+        if !crate::fs::is_dir(&path).await {
             return Err(Error::InvalidDirectory);
         }
         Self::new_internal(path, ownership, DirCreateMode::OpenExisting).await
@@ -445,7 +445,7 @@ impl TempDir {
     /// [`PersistError::path`].
     pub async fn persist<P: AsRef<Path>>(self, target: P) -> Result<PathBuf, PersistError> {
         let target = target.as_ref().to_path_buf();
-        match tokio::fs::rename(&self.core.path, &target).await {
+        match crate::fs::rename(&self.core.path, &target).await {
             Ok(()) => {
                 self.core.ownership.set_borrowed();
                 Ok(target)
@@ -492,7 +492,7 @@ impl TempDir {
         if core.ownership.is_owned() {
             // Still marked owned: a cancellation or panic at the await point
             // leaves `core`'s synchronous `Drop` to delete the directory.
-            match tokio::fs::remove_dir_all(&core.path).await {
+            match crate::fs::remove_dir_all(&core.path).await {
                 Ok(()) => core.ownership.set_borrowed(),
                 Err(e) if e.kind() == ErrorKind::NotFound => core.ownership.set_borrowed(),
                 // Leave armed: the synchronous `Drop` below retries removal.
@@ -571,7 +571,7 @@ impl TempDir {
         prefix: &str,
         suffix: &str,
     ) -> Result<Self, Error> {
-        if !crate::path_is_dir(root).await {
+        if !crate::fs::is_dir(root).await {
             return Err(Error::InvalidDirectory);
         }
         // Affixes are name fragments, not paths: a separator would let the
@@ -606,7 +606,7 @@ impl TempDir {
         let path = path.borrow();
 
         if mode == DirCreateMode::Exclusive {
-            tokio::fs::create_dir(path).await?;
+            crate::fs::create_dir(path).await?;
         }
 
         let core = TempDirCore {

@@ -60,6 +60,12 @@ async fn main() {
 }
 ```
 
+## Async runtimes
+
+The crate uses [tokio](https://crates.io/crates/tokio) for file I/O. The cleanup does not
+need a runtime: `Drop` and `close()` delete with `std::fs`, so they work on any thread and
+in any executor.
+
 ## Features
 
 | Feature | Default | Effect |
