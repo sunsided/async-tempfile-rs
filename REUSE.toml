@@ -1,0 +1,8 @@
+version = 1
+
+# Everything is under the project license.
+[[annotations]]
+path = "**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2021 Markus Mayer"
+SPDX-License-Identifier = "MIT"
