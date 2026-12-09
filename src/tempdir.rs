@@ -28,6 +28,17 @@ enum DirCreateMode {
 
 /// A named temporary directory that will be cleaned automatically
 /// after the last reference to it is dropped.
+///
+/// ## Cost of the drop
+///
+/// `Drop` deletes the directory tree with `std::fs` on the thread that drops
+/// the last reference. The time grows with the number of entries in the tree.
+/// For a large tree this blocks the thread, and with it an executor that runs
+/// on the thread.
+///
+/// If the directory can hold many entries, call [`TempDir::drop_async`]
+/// before the value goes out of scope. [`TempDir::close`] has the same cost
+/// as `Drop`.
 pub struct TempDir {
     /// A shared pointer to the owned (or non-owned) directory.
     /// The `Arc` ensures that the enclosed dir is kept alive

@@ -41,6 +41,10 @@
 //!
 //! The cleanup in `Drop` and in `close` always uses `std::fs` and needs no runtime.
 //!
+//! `Drop` of a [`TempDir`] deletes the full directory tree on the thread that drops it. For a
+//! directory with many entries this blocks the executor. Call [`TempDir::drop_async`] on such
+//! a directory before it goes out of scope.
+//!
 //! ## Features
 //!
 //! * `tokio` - Enabled by default. Adds `TempFile`, and uses `tokio::fs` inside a tokio runtime.

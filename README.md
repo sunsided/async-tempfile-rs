@@ -89,6 +89,10 @@ The async functions of `TempDir` and `TempPath` select the backend at the time o
 
 The cleanup in `Drop` and in `close()` always uses `std::fs` and needs no runtime.
 
+`Drop` of a `TempDir` deletes the full directory tree on the thread that drops it. For a
+directory with many entries this blocks the executor. Call `drop_async().await` on such a
+directory before it goes out of scope.
+
 ### smol and other `futures-io` executors
 
 The `async-fs` feature adds `async_fs::TempFile`. It is built on the
