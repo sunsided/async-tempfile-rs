@@ -9,8 +9,17 @@
 [![unsafe forbidden](https://img.shields.io/badge/unsafe-forbidden-success.svg)](https://github.com/rust-secure-code/safety-dance/)
 
 Temporary files and directories for async code. Each one is deleted automatically when
-the last reference to it is dropped. `TempFile` is an asynchronous wrapper based on
-`tokio::fs`; `TempDir` and `TempPath` work with every executor.
+the last reference to it is dropped.
+
+| Type | What it is | Executor | Feature |
+|---|---|---|---|
+| `TempFile` | An open file that wraps `tokio::fs::File` | tokio | `tokio` (default) |
+| `async_fs::TempFile` | An open file that implements the `futures-io` traits | smol and every other | `async-fs` |
+| `TempPath` | A temporary file without an open handle | every | none |
+| `TempDir` | A temporary directory | every | none |
+
+The two file types are different types with the same name in different modules. The
+examples below use the tokio type.
 
 ```rust
 use async_tempfile::TempFile;
@@ -62,42 +71,17 @@ async fn main() {
 
 ## Async runtimes
 
-`TempFile` is an open file based on [tokio](https://crates.io/crates/tokio) and needs the
-`tokio` feature, which is on by default.
+### tokio
 
-`TempDir` and `TempPath` work with every executor. `TempPath` is a temporary file without
-an open handle: create the path with this crate, then open the file with the file type of
-your runtime.
-
-```rust
-use async_tempfile::TempPath;
-
-#[tokio::main]
-async fn main() {
-    let path = TempPath::new().await.unwrap();
-
-    // Any file API can open the path. The file is deleted when `path` is dropped.
-    std::fs::write(&path, b"hello").unwrap();
-}
-```
-
-The async functions of `TempDir` and `TempPath` select the backend at the time of the call:
-
-1. Inside a tokio runtime, and with the `tokio` feature, they use `tokio::fs`.
-2. Otherwise, with the `async-fs` feature, they use the `async-fs` crate.
-3. Otherwise they use `std::fs` on the calling thread.
-
-The cleanup in `Drop` and in `close()` always uses `std::fs` and needs no runtime.
-
-`Drop` of a `TempDir` deletes the full directory tree on the thread that drops it. For a
-directory with many entries this blocks the executor. Call `drop_async().await` on such a
-directory before it goes out of scope.
+`TempFile` at the crate root is the tokio type. It needs the `tokio` feature, which is on by
+default. It does not work on a different executor.
 
 ### smol and other `futures-io` executors
 
-The `async-fs` feature adds `async_fs::TempFile`. It is built on the
+The `async-fs` feature adds a second type, `async_fs::TempFile`. It is built on the
 [`async-fs`](https://crates.io/crates/async-fs) crate and implements the `futures-io`
-traits, so it works with smol and with every other executor.
+traits, so it works with smol and with every other executor. It does not change the tokio
+type, and both features can be on at the same time.
 
 ```toml
 async-tempfile = { version = "0.9", default-features = false, features = ["async-fs"] }
@@ -114,20 +98,47 @@ file.flush().await?; // async-fs can lose data that is not flushed
 file.drop_async().await;
 ```
 
-The example is not a doctest, because the README doctests run with the default features.
-Both features can be on at the same time. Each one adds its own type.
+### Every other runtime
 
-To use the crate without tokio:
+`TempDir` and `TempPath` work with every executor and need no feature. `TempPath` is a
+temporary file without an open handle: create the path with this crate, then open the file
+with the file type of your runtime.
 
 ```toml
 async-tempfile = { version = "0.9", default-features = false }
 ```
 
+```rust
+use async_tempfile::TempPath;
+
+#[tokio::main]
+async fn main() {
+    let path = TempPath::new().await.unwrap();
+
+    // Any file API can open the path. The file is deleted when `path` is dropped.
+    std::fs::write(&path, b"hello").unwrap();
+}
+```
+
+### Where the file system calls run
+
+The async functions of `TempDir` and `TempPath` select the backend at the time of the call:
+
+1. Inside a tokio runtime, and with the `tokio` feature, they use `tokio::fs`.
+2. Otherwise, with the `async-fs` feature, they use the `async-fs` crate.
+3. Otherwise they use `std::fs` on the calling thread.
+
+The cleanup in `Drop` and in `close()` always uses `std::fs` and needs no runtime.
+
+`Drop` of a `TempDir` deletes the full directory tree on the thread that drops it. For a
+directory with many entries this blocks the executor. Call `drop_async().await` on such a
+directory before it goes out of scope.
+
 ## Features
 
 | Feature | Default | Effect |
 |---|---|---|
-| `tokio` | yes | Adds `TempFile`, and uses `tokio::fs` inside a tokio runtime. |
+| `tokio` | yes | Adds the tokio `TempFile`, and uses `tokio::fs` inside a tokio runtime. |
 | `async-fs` | no | Adds `async_fs::TempFile` for executors based on `futures-io`, such as smol. |
 | `uuid` | no | Uses UUIDv4 names from the [`uuid`](https://crates.io/crates/uuid) crate and adds the `new_with_uuid*` constructors. |
 
