@@ -11,7 +11,7 @@
 //!   surface as a clean `Err`, never a panic or an infinite retry loop.
 //! * Ordinary affixes keep working and stay inside the target directory.
 
-use async_tempfile::{TempDir, TempFile};
+use async_tempfile::{Error, TempDir, TempFile};
 
 // --- path separators / traversal are rejected -------------------------------
 
@@ -137,4 +137,74 @@ async fn ordinary_affixes_still_work_and_stay_contained() {
 
     // The file lives directly inside the requested directory.
     assert_eq!(file.file_path().parent().unwrap(), dir.dir_path());
+}
+
+/// A caller-supplied name must stay a single component of the target dir.
+/// Before the fix an empty name made the "temporary" the root itself, and a
+/// traversing or absolute name adopted (and on drop deleted) an outside path.
+#[tokio::test]
+async fn unsafe_names_are_rejected_and_delete_nothing() {
+    let root = TempDir::new().await.unwrap();
+    let inner = TempDir::new_in(root.dir_path().as_path()).await.unwrap();
+    let victim_dir = root.dir_path().join("victim_dir");
+    let victim_file = root.dir_path().join("victim_file");
+    std::fs::create_dir(&victim_dir).unwrap();
+    std::fs::write(&victim_file, b"important").unwrap();
+
+    let absolute_dir = victim_dir.to_string_lossy().into_owned();
+    for name in ["", ".", "..", "../victim_dir", absolute_dir.as_str()] {
+        let result = TempDir::new_with_name_in(name, inner.dir_path().as_path()).await;
+        assert!(
+            matches!(result, Err(Error::InvalidDirectory)),
+            "dir name {name:?} was not rejected: {result:?}"
+        );
+    }
+
+    let absolute_file = victim_file.to_string_lossy().into_owned();
+    for name in ["", ".", "..", "../victim_file", absolute_file.as_str()] {
+        let result = TempFile::new_with_name_in(name, inner.dir_path().as_path()).await;
+        assert!(
+            matches!(result, Err(Error::InvalidFile)),
+            "file name {name:?} was not rejected: {result:?}"
+        );
+    }
+
+    assert!(inner.dir_path().is_dir());
+    assert!(victim_dir.is_dir());
+    assert_eq!(std::fs::read(&victim_file).unwrap(), b"important");
+}
+
+/// Named constructors create exclusively: an existing file, directory or
+/// symlink of that name is neither adopted, written through, nor deleted.
+#[tokio::test]
+async fn named_constructors_never_adopt_existing_entries() {
+    let root = TempDir::new().await.unwrap();
+    let root_path = root.dir_path().as_path();
+
+    std::fs::create_dir(root_path.join("dir")).unwrap();
+    std::fs::write(root_path.join("dir").join("data"), b"x").unwrap();
+    let result = TempDir::new_with_name_in("dir", root_path).await;
+    assert!(
+        matches!(&result, Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::AlreadyExists),
+        "existing dir was adopted: {result:?}"
+    );
+    assert!(root_path.join("dir").join("data").is_file());
+
+    let first = TempFile::new_with_name_in("file", root_path).await.unwrap();
+    let result = TempFile::new_with_name_in("file", root_path).await;
+    assert!(
+        matches!(&result, Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::AlreadyExists),
+        "existing file was adopted: {result:?}"
+    );
+    assert!(first.file_path().is_file());
+
+    #[cfg(unix)]
+    {
+        let target = root_path.join("target");
+        std::fs::write(&target, b"ORIGINAL").unwrap();
+        std::os::unix::fs::symlink(&target, root_path.join("link")).unwrap();
+        let result = TempFile::new_with_name_in("link", root_path).await;
+        assert!(result.is_err(), "symlink was followed: {result:?}");
+        assert_eq!(std::fs::read(&target).unwrap(), b"ORIGINAL");
+    }
 }

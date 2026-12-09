@@ -16,10 +16,6 @@ rust-version = "1.85"
 default = []
 uuid = ["dep:uuid"]
 
-[[test]]
-name = "tests"
-path = "tests/tests.rs"
-
 [dependencies]
 tokio = { version = "1.38.0", features = ["fs", "rt"] }
 uuid = { version = "1.9.1", features = ["v4"], optional = true }

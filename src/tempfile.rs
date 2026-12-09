@@ -9,28 +9,19 @@ use std::task::{Context, Poll};
 use tokio::fs::{File, OpenOptions};
 use tokio::io::{AsyncRead, AsyncSeek, AsyncWrite, ReadBuf};
 
-#[cfg(not(feature = "uuid"))]
-use crate::random_name::RandomName;
-use crate::{AtomicOwnership, Error, Ownership, PersistError};
+use crate::random_name::random_core_name;
+use crate::{AtomicOwnership, Error, MAX_NAME_ATTEMPTS, Ownership, PersistError};
 #[cfg(feature = "uuid")]
 use uuid::Uuid;
 
 pub(crate) const FILE_PREFIX: &str = "atmp_";
 
-/// Maximum number of attempts to find a free name when creating a file with a
-/// randomly generated, collision-resistant name.
-const MAX_NAME_ATTEMPTS: usize = 16;
-
 /// How the underlying file should be opened or created.
 #[derive(Copy, Clone, Eq, PartialEq)]
 enum CreateMode {
-    /// Create a brand-new file, failing if it already exists (`O_EXCL`).
-    /// Used for unpredictable, auto-generated names to avoid clobbering an
-    /// existing file or following a planted symlink.
+    /// Create a brand-new file, failing if it already exists (`O_EXCL`), to
+    /// avoid clobbering an existing file or following a planted symlink.
     Exclusive,
-    /// Create the file, or open it if it already exists. Used for user-supplied
-    /// names, preserving historic behavior.
-    CreateOrOpen,
     /// Open an existing file without creating it. Used by `from_existing`.
     OpenExisting,
 }
@@ -94,6 +85,8 @@ impl TempFile {
 
     /// Creates a new temporary file in the default location.
     /// When the instance goes out of scope, the file will be deleted.
+    ///
+    /// See [`new_with_name_in`](Self::new_with_name_in) for the rules on `name`.
     ///
     /// ## Arguments
     ///
@@ -199,6 +192,13 @@ impl TempFile {
     /// Creates a new temporary file in the specified location.
     /// When the instance goes out of scope, the file will be deleted.
     ///
+    /// The file is created with an exclusive (`O_EXCL`) create: if `name`
+    /// already exists in `dir` (including as a symlink) an
+    /// [`ErrorKind::AlreadyExists`] I/O error is returned rather than opening,
+    /// and later deleting, somebody else's file. `name` must be a single file
+    /// name; an empty name, `.`, `..`, an absolute path or anything containing
+    /// a path separator is rejected with [`Error::InvalidFile`].
+    ///
     /// ## Arguments
     ///
     /// * `dir` - The directory to create the file in.
@@ -233,8 +233,11 @@ impl TempFile {
         if !crate::path_is_dir(dir).await {
             return Err(Error::InvalidDirectory);
         }
+        if !crate::name_is_safe(name.as_ref()) {
+            return Err(Error::InvalidFile);
+        }
         let path = dir.join(name.as_ref());
-        Self::new_internal(path, Ownership::Owned, CreateMode::CreateOrOpen).await
+        Self::new_internal(path, Ownership::Owned, CreateMode::Exclusive).await
     }
 
     /// Creates a new temporary file in the specified location.
@@ -277,6 +280,10 @@ impl TempFile {
     /// Wraps a new instance of this type around an existing file.
     /// If `ownership` is set to [`Ownership::Borrowed`], this method does not take ownership of
     /// the file, i.e. the file will not be deleted when the instance is dropped.
+    ///
+    /// The file is opened for reading and writing, so wrapping a file the
+    /// process may not write to fails with a permission error, even when
+    /// `ownership` is [`Ownership::Borrowed`].
     ///
     /// ## Arguments
     ///
@@ -403,7 +410,8 @@ impl TempFile {
     /// path. The file will no longer be deleted automatically.
     ///
     /// The move is performed with [`tokio::fs::rename`] and therefore must stay
-    /// on the same filesystem (a cross-device move returns an error).
+    /// on the same filesystem (a cross-device move returns an error). Like any
+    /// rename, it silently replaces a file that already exists at `target`.
     ///
     /// On failure the temporary file is **not** deleted: it is left at its
     /// original location and that path is returned in [`PersistError::path`], so
@@ -584,7 +592,7 @@ impl TempFile {
         }
         let mut last_err = None;
         for _ in 0..MAX_NAME_ATTEMPTS {
-            let name = format!("{prefix}{}{suffix}", Self::random_core_name());
+            let name = format!("{prefix}{}{suffix}", random_core_name());
             match Self::new_internal(dir.join(name), Ownership::Owned, CreateMode::Exclusive).await
             {
                 Ok(file) => return Ok(file),
@@ -595,20 +603,6 @@ impl TempFile {
             }
         }
         Err(last_err.unwrap_or(Error::InvalidFile))
-    }
-
-    /// Generates the unpredictable, collision-resistant random core of a name,
-    /// without any prefix or suffix.
-    fn random_core_name() -> String {
-        #[cfg(feature = "uuid")]
-        {
-            Uuid::new_v4().to_string()
-        }
-
-        #[cfg(not(feature = "uuid"))]
-        {
-            RandomName::new("").as_str().to_string()
-        }
     }
 
     async fn new_internal<P: Borrow<Path>>(
@@ -624,14 +618,8 @@ impl TempFile {
         // needed - that only wasted a file descriptor per file.
         let mut options = OpenOptions::new();
         options.read(true).write(true);
-        match mode {
-            CreateMode::Exclusive => {
-                options.create_new(true);
-            }
-            CreateMode::CreateOrOpen => {
-                options.create(true);
-            }
-            CreateMode::OpenExisting => {}
+        if mode == CreateMode::Exclusive {
+            options.create_new(true);
         }
 
         let file = options.open(path).await?;
@@ -772,17 +760,5 @@ impl AsyncSeek for TempFile {
 
     fn poll_complete(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<u64>> {
         Pin::new(&mut self.file).poll_complete(cx)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::random_name::RandomName;
-
-    #[test]
-    fn test_random_name() {
-        let name = RandomName::new(FILE_PREFIX);
-        assert!(name.as_ref().starts_with(FILE_PREFIX))
     }
 }
