@@ -3,6 +3,28 @@
 All notable changes to this project will be documented in this file.
 This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+
+- `TempFile::new_with_name*` and `TempDir::new_with_name*` now reject names that
+  are not a single path component (empty, `.`, `..`, absolute, or containing a
+  path separator) with `Error::InvalidFile` / `Error::InvalidDirectory`.
+  Previously such a name could resolve to the target directory itself or to a
+  path outside it, which was then deleted on drop.
+
+### Changed
+
+- **Breaking:** the named constructors (`new_with_name*`, `new_with_uuid*`) now
+  create exclusively and return an `AlreadyExists` I/O error if the name is
+  taken, instead of opening an existing file (following symlinks) or adopting an
+  existing directory and deleting it on drop. `TempDir::new_with_name*` no
+  longer creates missing parent directories.
+
+### Internal
+
+- CI now fails on clippy warnings and checks the declared MSRV (1.85).
+
 ## [0.8.0] - 2026-06-03
 
 [0.8.0]: https://github.com/sunsided/async-tempfile-rs/releases/tag/v0.8.0

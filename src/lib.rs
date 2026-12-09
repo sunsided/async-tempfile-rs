@@ -40,8 +40,6 @@ mod tempfile;
 
 pub use builder::{TempDirBuilder, TempFileBuilder};
 pub use errors::{Error, PersistError};
-#[cfg(not(feature = "uuid"))]
-pub(crate) use random_name::RandomName;
 pub use tempdir::TempDir;
 pub use tempfile::TempFile;
 
@@ -78,6 +76,24 @@ pub(crate) async fn path_is_file(path: &Path) -> bool {
 pub(crate) fn affix_is_safe(affix: &str) -> bool {
     !affix.chars().any(std::path::is_separator)
 }
+
+/// Returns `true` if `name` is a single, ordinary path component.
+///
+/// Caller-supplied names are joined onto the target directory and the result
+/// is deleted on drop. An empty name or `.` resolves to the directory itself,
+/// `..` or an embedded separator escapes it, and an absolute name replaces it
+/// (`Path::join`), so anything but exactly one normal component is rejected
+/// before it reaches the filesystem.
+pub(crate) fn name_is_safe(name: &str) -> bool {
+    use std::path::Component;
+    let mut components = Path::new(name).components();
+    matches!(components.next(), Some(Component::Normal(c)) if c == name)
+        && components.next().is_none()
+}
+
+/// Maximum number of attempts to find a free name when creating a file or
+/// directory with a randomly generated, collision-resistant name.
+pub(crate) const MAX_NAME_ATTEMPTS: usize = 16;
 
 /// Determines the ownership of a temporary file or directory.
 #[derive(Debug, Eq, PartialEq, Copy, Clone)]

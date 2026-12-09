@@ -1,6 +1,5 @@
-#[cfg(not(feature = "uuid"))]
-use crate::RandomName;
-use crate::{AtomicOwnership, Error, Ownership, PersistError};
+use crate::random_name::random_core_name;
+use crate::{AtomicOwnership, Error, MAX_NAME_ATTEMPTS, Ownership, PersistError};
 use std::borrow::Borrow;
 use std::fmt::{Debug, Formatter};
 use std::io::ErrorKind;
@@ -12,19 +11,13 @@ use uuid::Uuid;
 
 pub(crate) const DIR_PREFIX: &str = "atmpd_";
 
-/// Maximum number of attempts to find a free name when creating a directory
-/// with a randomly generated, collision-resistant name.
-const MAX_NAME_ATTEMPTS: usize = 16;
-
 /// How the underlying directory should be created.
 #[derive(Copy, Clone, Eq, PartialEq)]
 enum DirCreateMode {
-    /// Create a brand-new directory, failing if it already exists. Used for
-    /// unpredictable, auto-generated names so two temporaries never share a dir.
+    /// Create a brand-new directory, failing if it already exists, so two
+    /// temporaries never share a directory and a pre-existing one is never
+    /// adopted (and later deleted).
     Exclusive,
-    /// Create the directory and any missing parents (idempotent if it exists).
-    /// Used for user-supplied names, preserving historic behavior.
-    CreateAll,
     /// Do not create; the directory is expected to already exist. Used by
     /// `from_existing`.
     OpenExisting,
@@ -33,12 +26,6 @@ enum DirCreateMode {
 /// A named temporary directory that will be cleaned automatically
 /// after the last reference to it is dropped.
 pub struct TempDir {
-    /// A local copy of the directory path. Unlike [`crate::TempFile`]'s file
-    /// handle there is no OS resource to release here, so field drop order does
-    /// not affect deletion; the field is laid out before `core` purely to mirror
-    /// the `TempFile` layout.
-    dir: PathBuf,
-
     /// A shared pointer to the owned (or non-owned) directory.
     /// The `Arc` ensures that the enclosed dir is kept alive
     /// until all references to it are dropped.
@@ -88,6 +75,8 @@ impl TempDir {
 
     /// Creates a new temporary directory in the default location.
     /// When the instance goes out of scope, the directory will be deleted.
+    ///
+    /// See [`new_with_name_in`](Self::new_with_name_in) for the rules on `name`.
     ///
     /// ## Arguments
     ///
@@ -193,6 +182,13 @@ impl TempDir {
     /// Creates a new temporary directory in the specified location.
     /// When the instance goes out of scope, the directory will be deleted.
     ///
+    /// The directory is created with an exclusive create: if `name` already
+    /// exists in `root_dir` an [`ErrorKind::AlreadyExists`] I/O error is
+    /// returned rather than adopting, and later deleting, an existing
+    /// directory. `name` must be a single directory name; an empty name, `.`,
+    /// `..`, an absolute path or anything containing a path separator is
+    /// rejected with [`Error::InvalidDirectory`].
+    ///
     /// ## Arguments
     ///
     /// * `dir` - The root directory to create the directory in.
@@ -227,8 +223,11 @@ impl TempDir {
         if !crate::path_is_dir(root).await {
             return Err(Error::InvalidDirectory);
         }
+        if !crate::name_is_safe(name.as_ref()) {
+            return Err(Error::InvalidDirectory);
+        }
         let path = root.join(name.as_ref());
-        Self::new_internal(path, Ownership::Owned, DirCreateMode::CreateAll).await
+        Self::new_internal(path, Ownership::Owned, DirCreateMode::Exclusive).await
     }
 
     /// Creates a new directory file in the specified location.
@@ -316,7 +315,6 @@ impl TempDir {
     pub async fn try_clone(&self) -> Result<TempDir, Error> {
         Ok(TempDir {
             core: self.core.clone(),
-            dir: self.dir.clone(),
         })
     }
 
@@ -366,7 +364,9 @@ impl TempDir {
     /// new path. The directory will no longer be deleted automatically.
     ///
     /// The move is performed with [`tokio::fs::rename`] and therefore must stay
-    /// on the same filesystem (a cross-device move returns an error).
+    /// on the same filesystem (a cross-device move returns an error). Like any
+    /// rename, it may silently replace an existing *empty* directory at
+    /// `target`.
     ///
     /// On failure the temporary directory is **not** deleted: it is left at its
     /// original location and that path is returned in [`PersistError::path`], so
@@ -416,8 +416,7 @@ impl TempDir {
     /// # });
     /// ```
     pub async fn drop_async(self) {
-        let TempDir { dir, core } = self;
-        drop(dir);
+        let TempDir { core } = self;
 
         let Some(core) = Arc::into_inner(core) else {
             return;
@@ -466,8 +465,7 @@ impl TempDir {
     /// # });
     /// ```
     pub fn close(self) -> std::io::Result<()> {
-        let TempDir { dir, core } = self;
-        drop(dir);
+        let TempDir { core } = self;
 
         // Only the sole owner removes the directory; otherwise the remaining
         // references' `Drop` impls handle cleanup.
@@ -512,7 +510,7 @@ impl TempDir {
         }
         let mut last_err = None;
         for _ in 0..MAX_NAME_ATTEMPTS {
-            let name = format!("{prefix}{}{suffix}", Self::random_core_name());
+            let name = format!("{prefix}{}{suffix}", random_core_name());
             match Self::new_internal(root.join(name), Ownership::Owned, DirCreateMode::Exclusive)
                 .await
             {
@@ -526,20 +524,6 @@ impl TempDir {
         Err(last_err.unwrap_or(Error::InvalidDirectory))
     }
 
-    /// Generates the unpredictable, collision-resistant random core of a name,
-    /// without any prefix or suffix.
-    fn random_core_name() -> String {
-        #[cfg(feature = "uuid")]
-        {
-            Uuid::new_v4().to_string()
-        }
-
-        #[cfg(not(feature = "uuid"))]
-        {
-            RandomName::new("").as_str().to_string()
-        }
-    }
-
     async fn new_internal<P: Borrow<Path>>(
         path: P,
         ownership: Ownership,
@@ -547,10 +531,8 @@ impl TempDir {
     ) -> Result<Self, Error> {
         let path = path.borrow();
 
-        match mode {
-            DirCreateMode::Exclusive => tokio::fs::create_dir(path).await?,
-            DirCreateMode::CreateAll => tokio::fs::create_dir_all(path).await?,
-            DirCreateMode::OpenExisting => {}
+        if mode == DirCreateMode::Exclusive {
+            tokio::fs::create_dir(path).await?;
         }
 
         let core = TempDirCore {
@@ -559,7 +541,6 @@ impl TempDir {
         };
 
         Ok(Self {
-            dir: PathBuf::from(path),
             core: Arc::new(core),
         })
     }
@@ -605,25 +586,25 @@ impl Deref for TempDir {
     type Target = Path;
 
     fn deref(&self) -> &Self::Target {
-        &self.dir
+        &self.core.path
     }
 }
 
 impl Borrow<Path> for TempDir {
     fn borrow(&self) -> &Path {
-        &self.dir
+        &self.core.path
     }
 }
 
 impl Borrow<Path> for &TempDir {
     fn borrow(&self) -> &Path {
-        &self.dir
+        &self.core.path
     }
 }
 
 impl AsRef<Path> for TempDir {
     fn as_ref(&self) -> &Path {
-        &self.dir
+        &self.core.path
     }
 }
 
