@@ -25,9 +25,9 @@ fn unique(tag: &str) -> String {
 
 #[test]
 fn error_display_and_from() {
-    assert!(!format!("{}", Error::InvalidDirectory).is_empty());
-    assert!(!format!("{}", Error::InvalidFile).is_empty());
-    assert!(!format!("{}", Error::InvalidAffix).is_empty());
+    assert_ne!(format!("{}", Error::InvalidDirectory), "");
+    assert_ne!(format!("{}", Error::InvalidFile), "");
+    assert_ne!(format!("{}", Error::InvalidAffix), "");
 
     let io_err = std::io::Error::other("boom");
     let e: Error = io_err.into(); // From<io::Error>
@@ -91,7 +91,7 @@ async fn tempfile_reopen_and_clone() {
 async fn tempfile_deref_borrow_asref_and_debug() {
     let mut f = TempFile::new().await.unwrap();
 
-    assert!(!format!("{f:?}").is_empty()); // Debug -> TempFileCore Debug
+    assert_ne!(format!("{f:?}"), ""); // Debug -> TempFileCore Debug
 
     let _: &File = &f; // Deref coercion -> Deref::deref
     let _: &mut File = &mut f; // DerefMut coercion -> DerefMut::deref_mut
@@ -182,7 +182,7 @@ async fn tempdir_named_constructors_and_traits() {
         .unwrap();
     assert_eq!(d2.dir_path().parent().unwrap(), root.dir_path());
 
-    assert!(!format!("{d:?}").is_empty()); // Debug
+    assert_ne!(format!("{d:?}"), ""); // Debug
     let p: &std::path::Path = &d; // Deref to Path
     assert!(p.is_dir());
 

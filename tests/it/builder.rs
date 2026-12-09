@@ -21,7 +21,7 @@ async fn build_write_and_read_back() {
         .to_string_lossy()
         .into_owned();
     assert!(name.starts_with("report_"), "name was {name}");
-    assert!(name.ends_with(".txt"), "name was {name}");
+    assert!(name.strip_suffix(".txt").is_some(), "name was {name}");
 
     // The handle is a fully usable async file.
     file.write_all(b"hello builder").await.unwrap();

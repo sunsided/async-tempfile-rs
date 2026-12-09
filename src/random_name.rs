@@ -1,3 +1,5 @@
+//! Generation of the random core of a temporary name.
+
 #[cfg(not(feature = "uuid"))]
 use std::hash::{BuildHasher, Hasher, RandomState};
 #[cfg(not(feature = "uuid"))]
@@ -11,7 +13,7 @@ use std::time::SystemTime;
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Generates the unpredictable, collision-resistant random core of a name,
-/// without any prefix or suffix. With the `uuid` feature this is a UUIDv4.
+/// without any prefix or suffix. With the `uuid` feature this is a `UUIDv4`.
 #[cfg(feature = "uuid")]
 pub(crate) fn random_core_name() -> String {
     uuid::Uuid::new_v4().to_string()
@@ -56,7 +58,7 @@ mod tests {
         let mut seen = HashSet::with_capacity(ITERATIONS);
         for _ in 0..ITERATIONS {
             let name = random_core_name();
-            assert!(!name.is_empty());
+            assert_ne!(name, "");
             assert!(
                 seen.insert(name.clone()),
                 "duplicate name generated: {name}"

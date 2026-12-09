@@ -120,7 +120,7 @@ async fn builder_honors_prefix_and_suffix() {
         .to_string_lossy()
         .into_owned();
     assert!(name.starts_with("pfx_"), "name was {name}");
-    assert!(name.ends_with(".sfx"), "name was {name}");
+    assert!(name.strip_suffix(".sfx").is_some(), "name was {name}");
 }
 
 #[tokio::test]

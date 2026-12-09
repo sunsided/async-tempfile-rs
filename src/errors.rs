@@ -1,6 +1,9 @@
+//! Error types of the crate.
+
 use std::fmt::{Display, Formatter};
 use std::path::PathBuf;
 
+/// Error of a temporary file or directory operation.
 #[derive(Debug)]
 pub enum Error {
     /// An invalid or missing directory was specified.
@@ -66,8 +69,9 @@ impl Display for PersistError {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "failed to persist temporary at {:?}: {}",
-            self.path, self.error
+            "failed to persist temporary at {}: {}",
+            self.path.display(),
+            self.error
         )
     }
 }

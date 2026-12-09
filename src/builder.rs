@@ -1,3 +1,5 @@
+//! Builders that configure the name and location of a temporary file or directory.
+
 use crate::tempdir::DIR_PREFIX;
 use crate::tempfile::FILE_PREFIX;
 use crate::{Error, TempDir, TempFile};
@@ -30,12 +32,17 @@ use std::path::PathBuf;
 /// ```
 #[derive(Debug, Clone)]
 pub struct TempFileBuilder {
+    /// Directory for the file. `None` selects the system temporary directory.
     dir: Option<PathBuf>,
+    /// Text before the random core of the file name.
     prefix: String,
+    /// Text after the random core of the file name.
     suffix: String,
 }
 
 impl TempFileBuilder {
+    /// Creates a builder with the default prefix, no suffix and the system
+    /// temporary directory.
     pub(crate) fn new() -> Self {
         Self {
             dir: None,
@@ -45,12 +52,14 @@ impl TempFileBuilder {
     }
 
     /// Sets the file name prefix. Defaults to `atmp_`.
+    #[must_use]
     pub fn prefix<S: Into<String>>(mut self, prefix: S) -> Self {
         self.prefix = prefix.into();
         self
     }
 
     /// Sets the file name suffix (for example a file extension). Defaults to empty.
+    #[must_use]
     pub fn suffix<S: Into<String>>(mut self, suffix: S) -> Self {
         self.suffix = suffix.into();
         self
@@ -58,12 +67,21 @@ impl TempFileBuilder {
 
     /// Sets the directory to create the file in. Defaults to the system
     /// temporary directory ([`std::env::temp_dir`]).
+    #[must_use]
     pub fn dir<P: Into<PathBuf>>(mut self, dir: P) -> Self {
         self.dir = Some(dir.into());
         self
     }
 
     /// Creates the temporary file with the configured options.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidDirectory`] if the target directory does not exist or is not a
+    /// directory.
+    /// Returns [`Error::InvalidAffix`] if the prefix or the suffix contains a path separator or
+    /// a drive prefix.
+    /// Returns [`Error::Io`] if the system cannot create the file.
     pub async fn create(self) -> Result<TempFile, Error> {
         let dir = self.dir.unwrap_or_else(std::env::temp_dir);
         TempFile::create_with_affixes(&dir, &self.prefix, &self.suffix).await
@@ -93,12 +111,17 @@ impl TempFileBuilder {
 /// ```
 #[derive(Debug, Clone)]
 pub struct TempDirBuilder {
+    /// Root for the directory. `None` selects the system temporary directory.
     root: Option<PathBuf>,
+    /// Text before the random core of the directory name.
     prefix: String,
+    /// Text after the random core of the directory name.
     suffix: String,
 }
 
 impl TempDirBuilder {
+    /// Creates a builder with the default prefix, no suffix and the system
+    /// temporary directory.
     pub(crate) fn new() -> Self {
         Self {
             root: None,
@@ -108,12 +131,14 @@ impl TempDirBuilder {
     }
 
     /// Sets the directory name prefix. Defaults to `atmpd_`.
+    #[must_use]
     pub fn prefix<S: Into<String>>(mut self, prefix: S) -> Self {
         self.prefix = prefix.into();
         self
     }
 
     /// Sets the directory name suffix. Defaults to empty.
+    #[must_use]
     pub fn suffix<S: Into<String>>(mut self, suffix: S) -> Self {
         self.suffix = suffix.into();
         self
@@ -121,12 +146,21 @@ impl TempDirBuilder {
 
     /// Sets the root directory to create the directory in. Defaults to the
     /// system temporary directory ([`std::env::temp_dir`]).
+    #[must_use]
     pub fn dir<P: Into<PathBuf>>(mut self, root: P) -> Self {
         self.root = Some(root.into());
         self
     }
 
     /// Creates the temporary directory with the configured options.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidDirectory`] if the root directory does not exist or is not a
+    /// directory.
+    /// Returns [`Error::InvalidAffix`] if the prefix or the suffix contains a path separator or
+    /// a drive prefix.
+    /// Returns [`Error::Io`] if the system cannot create the directory.
     pub async fn create(self) -> Result<TempDir, Error> {
         let root = self.root.unwrap_or_else(std::env::temp_dir);
         TempDir::create_with_affixes(&root, &self.prefix, &self.suffix).await

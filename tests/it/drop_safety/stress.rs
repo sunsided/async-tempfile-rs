@@ -73,5 +73,5 @@ async fn concurrent_auto_names_are_unique() {
             assert!(all.insert(path.clone()), "duplicate temp name: {path:?}");
         }
     }
-    assert_eq!(all.len() as u32, TASKS * ITERS);
+    assert_eq!(u32::try_from(all.len()), Ok(TASKS * ITERS));
 }
