@@ -3,52 +3,7 @@
 All notable changes to this project will be documented in this file.
 This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
-
 ## [0.9.0](https://github.com/sunsided/async-tempfile-rs/compare/v0.8.0...v0.9.0) - 2026-12-09
-
-### Added
-
-- Add runnable examples for tokio and for async-fs
-- Add mutable file accessors and test a drop during a write
-- Add branded TempFile aliases with Deref to the file
-- Add an async-fs backend with futures-io traits
-- Add the strict lint table, clippy.toml and rustfmt.toml
-- Add release-plz and tag-driven publishing to crates.io
-- Add CONTRIBUTING.md
-- Add git hooks and Copilot review instructions
-- Add a fuzz target for name validation
-- Add REUSE metadata for the MIT license
-- Add cargo-deny and group Dependabot updates
-- Add Codecov configuration
-
-### Changed
-
-- Check the backend in the one function that changes a marker
-- Unify TempFile into one type for every runtime
-- State in the README that there are two TempFile types
-- Document the cost of the TempDir drop
-- Make the name in the forwarding test unique
-- Test the trait forwarding of the async-fs TempFile
-- Build the docs also without the tokio feature
-- Make tokio an optional feature and add the TempPath guard
-- Route path operations through a private fs shim ([#21](https://github.com/sunsided/async-tempfile-rs/pull/21))
-- Build the fuzz targets for the glibc target in CI
-- Clear the pedantic and documentation lint findings
-- Move the integration tests into one tests/it crate
-- Test the README examples and add the missing README sections
-- Reject drive prefixes in affixes and add name properties
-- Replace rust.yml with hardened CI and mirror it in the Taskfile
-- Make named constructors exclusive and reject unsafe names ([#18](https://github.com/sunsided/async-tempfile-rs/pull/18))
-- Backfill 0.8.0 changelog (close, InvalidAffix, coverage) ([#17](https://github.com/sunsided/async-tempfile-rs/pull/17))
-
-### Fixed
-
-- `TempFile::new_with_name*` and `TempDir::new_with_name*` now reject names that
-  are not a single path component (empty, `.`, `..`, absolute, or containing a
-  path separator) with `Error::InvalidFile` / `Error::InvalidDirectory`.
-  Previously such a name could resolve to the target directory itself or to a
-  path outside it, which was then deleted on drop.
 
 ### Added
 
@@ -62,6 +17,8 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `TokioTempFile` and `AsyncFsTempFile`: the same type with a fixed backend and
   with `Deref` to the file of that backend. `TempFileBuilder::create_on` and
   `into_tokio`, `into_async_fs`, `into_dynamic` convert between them.
+- `as_tokio_file_mut` and `as_async_fs_file_mut`.
+- Runnable examples for tokio and for `async-fs` in `examples/`.
 
 ### Changed
 
@@ -73,15 +30,30 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the import to `use async_tempfile::TokioTempFile as TempFile;`.
 - **Breaking:** `TempFile` is now a type alias of `TempFileOn<Dynamic>`.
 - `TempFile::persist` flushes the file before the move.
+- `Drop` of a `TempDir` deletes the directory tree on the dropping thread. The
+  documentation now states this cost; use `drop_async` for large trees.
 - **Breaking:** the named constructors (`new_with_name*`, `new_with_uuid*`) now
   create exclusively and return an `AlreadyExists` I/O error if the name is
   taken, instead of opening an existing file (following symlinks) or adopting an
   existing directory and deleting it on drop. `TempDir::new_with_name*` no
   longer creates missing parent directories.
 
+### Fixed
+
+- `TempFile::new_with_name*` and `TempDir::new_with_name*` now reject names that
+  are not a single path component (empty, `.`, `..`, absolute, or containing a
+  path separator) with `Error::InvalidFile` / `Error::InvalidDirectory`.
+  Previously such a name could resolve to the target directory itself or to a
+  path outside it, which was then deleted on drop.
+
 ### Internal
 
-- CI now fails on clippy warnings and checks the declared MSRV (1.85).
+- CI now fails on clippy warnings, runs clippy on every feature combination,
+  runs the tests with all, default, no and only `async-fs` features, and checks
+  the declared MSRV (1.85).
+- Added cargo-deny, typos, REUSE metadata, a fuzz target and property tests for
+  name validation, and release automation with release-plz and crates.io
+  trusted publishing.
 
 ## [0.8.0] - 2026-06-03
 
