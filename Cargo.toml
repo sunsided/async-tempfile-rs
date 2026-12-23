@@ -1,6 +1,6 @@
 [package]
 name = "async-tempfile"
-version = "0.9.0"
+version = "0.9.1"
 description = "Automatically deleted async I/O temporary files and directories for tokio, smol and other executors."
 documentation = "https://docs.rs/async-tempfile"
 license = "MIT"
