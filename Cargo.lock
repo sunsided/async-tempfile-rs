@@ -44,7 +44,7 @@ checksum = "ba73fde82d895a41b0f864a3657264424d9804474e343edc5ca2a4a804218736"
 
 [[package]]
 name = "async-tempfile"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "async-fs",
  "futures-io",
